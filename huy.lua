@@ -106,9 +106,10 @@ local Themes = {
 		TextDark = "#e0b8cc", TextMuted = "#a07489", Accent = "#ff5c9a", Accent2 = "#ffa3c6",
 	},
 	["Christmas"] = T{
-		BgTop = "#1e4a33", BgBottom = "#0d2419", Sidebar = "#0c2016", Section = "#13301f",
-		Container = "#1d412d", Card = "#6fa58a", Stroke = "#2c5a40",
-		TextDark = "#b4d2c2", TextMuted = "#6e9580", Accent = "#e5484d", Accent2 = "#f2c14e",
+		BgTop = "#4b1626", BgBottom = "#160910", Sidebar = "#1a0b13", Section = "#261019",
+		Container = "#3a1825", Card = "#b4848f", Stroke = "#5a2b3a",
+		TextDark = "#e6c6c0", TextMuted = "#a67f84", Accent = "#f5c451", Accent2 = "#ff5d63",
+		Text = "#fff5ea", Success = "#9fd8ff", Warning = "#ffb84d", Danger = "#ff4d57", OwnColors = true,
 	},
 	["Halloween"] = T{
 		BgTop = "#3f2154", BgBottom = "#180d22", Sidebar = "#150b1e", Section = "#22142f",
@@ -229,7 +230,7 @@ local StructureKeys = {Background = 0.7, BgTop = 0.7, BgBottom = 0.7, Sidebar = 
 local function LoadPalette(name)
 	local palette = Themes[name] or Themes["Phantom Red"]
 	local tintH, tintS
-	if Style.MacLayout and name ~= "Main" and Themes.Main then
+	if Style.MacLayout and name ~= "Main" and Themes.Main and not palette.OwnColors then
 		local h, s = palette.BgTop:ToHSV()
 		tintH, tintS = h, math.min(s, 0.55)
 	end
@@ -354,6 +355,117 @@ end
 local TEXT_CLASSES = {TextLabel = true, TextButton = true, TextBox = true}
 local AllScreens = {}
 
+local Lang = {
+	Order = {"English", "Russian", "Portuguese", "Spanish", "Chinese", "Hindi", "Arabic", "French", "Bengali", "Indonesian"},
+	Native = {
+		English = "English", Russian = "Русский", Portuguese = "Português (Brasil)", Spanish = "Español", Chinese = "中文",
+		Hindi = "हिन्दी", Arabic = "العربية", French = "Français", Bengali = "বাংলা", Indonesian = "Bahasa Indonesia",
+	},
+	Index = {}, Names = {}, ByNative = {}, Rows = {}, Fold = {}, Hooks = {},
+	Items = setmetatable({}, {__mode = "k"}),
+}
+for i, name in ipairs(Lang.Order) do
+	Lang.Names[i] = Lang.Native[name]
+	Lang.ByNative[Lang.Native[name]] = name
+	if i > 1 then Lang.Index[name] = i - 1 end
+end
+for cp = 0x410, 0x42F do Lang.Fold[utf8.char(cp)] = utf8.char(cp + 32) end
+Library.Language = "English"
+Library.Languages = Lang.Order
+
+local function TR(text)
+	local slot = Lang.Slot
+	if not slot or type(text) ~= "string" or text == "" then return text end
+	local row = Lang.Rows[text]
+	if row then
+		local out = row[slot]
+		return (out and out ~= "") and out or text
+	end
+	local base = string.match(text, "^(.-)%.%.%.$")
+	if base and Lang.Rows[base] then return TR(base) .. "..." end
+	local name, unit = string.match(text, "^(.-) (%(.-%))$")
+	if name and Lang.Rows[name] then return TR(name) .. " " .. unit end
+	local left, right = string.match(text, "^(.-) / (.+)$")
+	if left and Lang.Rows[left] then return TR(left) .. " / " .. TR(right) end
+	if #text < 160 and string.find(text, ", ", 1, true) then
+		local parts = string.split(text, ", ")
+		for _, part in ipairs(parts) do
+			if not Lang.Rows[part] then return text end
+		end
+		for i, part in ipairs(parts) do parts[i] = TR(part) end
+		return table.concat(parts, ", ")
+	end
+	return text
+end
+
+function Lang.Lower(text)
+	return (string.gsub(string.lower(tostring(text)), "[\208\209][\128-\191]", Lang.Fold))
+end
+
+function Lang.Watch(inst, prop)
+	local item = {Source = inst[prop]}
+	Lang.Items[inst] = item
+	function item.Apply()
+		item.Shown = TR(item.Source)
+		if inst[prop] ~= item.Shown then inst[prop] = item.Shown end
+	end
+	inst:GetPropertyChangedSignal(prop):Connect(function()
+		local now = inst[prop]
+		if now == item.Shown then return end
+		item.Source = now
+		item.Apply()
+	end)
+	item.Apply()
+end
+
+function Lang.Fit(root)
+	local scale = Library._MainScale and math.max(Library._MainScale.Scale, 0.01) or 1
+	local service = game:GetService("TextService")
+	for inst, item in pairs(Lang.Items) do
+		if inst:IsA("TextLabel") and inst.TextTruncate == Enum.TextTruncate.AtEnd and not inst.RichText and inst.Parent and (not root or inst:IsDescendantOf(root)) then
+			if item.Fitted and inst.TextSize == item.Fitted then inst.TextSize = item.Base end
+			item.Fitted = nil
+			local width = inst.AbsoluteSize.X / scale
+			if Lang.Slot and width > 20 and item.Shown ~= item.Source then
+				local ok, need = pcall(function()
+					return service:GetTextSize(inst.Text, inst.TextSize, inst.Font, Vector2.new(10000, 100)).X
+				end)
+				if ok and need > width - 1 then
+					item.Base = inst.TextSize
+					item.Fitted = math.max(10, math.floor(inst.TextSize * (width - 1) / need))
+					inst.TextSize = item.Fitted
+				end
+			end
+		end
+	end
+end
+
+function Library:Translate(text)
+	return TR(text)
+end
+
+function Library:AddTranslations(data)
+	if type(data) ~= "string" then return end
+	for line in string.gmatch(data, "[^\r\n]+") do
+		local row = string.split(line, "¦")
+		local key = table.remove(row, 1)
+		if key and key ~= "" and #row > 0 then Lang.Rows[key] = row end
+	end
+	if Lang.Slot then
+		for _, item in pairs(Lang.Items) do pcall(item.Apply) end
+	end
+end
+
+function Library:SetLanguage(name)
+	if not Lang.Native[name] or name == Library.Language then return end
+	Library.Language = name
+	Lang.Slot = Lang.Index[name]
+	for _, item in pairs(Lang.Items) do pcall(item.Apply) end
+	for _, fn in ipairs(Lang.Hooks) do task.spawn(pcall, fn) end
+	task.delay(0.15, function() pcall(Lang.Fit) end)
+	Library.InterfaceDirty = true
+end
+
 local function New(class, props)
 	local inst = Instance.new(class)
 	props = props or {}
@@ -396,6 +508,11 @@ local function New(class, props)
 	if class == "ScreenGui" then
 		table.insert(AllScreens, inst)
 		if Library.UIHidden then inst.Enabled = false end
+	end
+	if class == "TextLabel" or class == "TextButton" then
+		Lang.Watch(inst, "Text")
+	elseif class == "TextBox" then
+		Lang.Watch(inst, "PlaceholderText")
 	end
 	if props.Parent then inst.Parent = props.Parent end
 	return inst
@@ -847,6 +964,20 @@ end
 
 local function BuildChristmasDecor(win, top)
 	local Decor = New("Frame", {Name = "SeasonDecor", Size = UDim2.new(1, 0, 1, -top), Position = UDim2.fromOffset(0, top), BackgroundTransparency = 1, ClipsDescendants = true, ZIndex = 15, Parent = win})
+	local bulbs = {}
+	local bulbColors = {Color3.fromRGB(255, 93, 99), Color3.fromRGB(245, 196, 81), Color3.fromRGB(255, 245, 234), Color3.fromRGB(159, 216, 255)}
+	for i = 1, 22 do
+		local drop = 2 + math.abs(math.sin(i * 0.9)) * 4
+		local x = (i - 0.5) / 22
+		New("Frame", {Size = UDim2.fromOffset(1, drop), Position = UDim2.fromScale(x, 0), BackgroundColor3 = Color3.fromRGB(150, 96, 108), BackgroundTransparency = 0.35, Parent = Decor})
+		local bulb = New("Frame", {Size = UDim2.fromOffset(4, 6), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(x, 0, 0, drop), BackgroundColor3 = bulbColors[(i - 1) % #bulbColors + 1], Parent = Decor})
+		Corner(bulb, 3)
+		bulbs[i] = bulb
+	end
+	for i = 0, 5 do
+		local drift = New("Frame", {Size = UDim2.new(0.28, 0, 0, 36), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(i / 5, 0, 1, -(5 + (i % 2) * 4)), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.92, Parent = Decor})
+		New("UICorner", {CornerRadius = UDim.new(1, 0), Parent = drift})
+	end
 	local flakes = {}
 	local rng = Random.new()
 	for i = 1, 34 do
@@ -871,6 +1002,9 @@ local function BuildChristmasDecor(win, top)
 	local conn = RunService.RenderStepped:Connect(function(dt)
 		if not Decor.Parent or not Library.Open then return end
 		local t = os.clock()
+		for i, bulb in ipairs(bulbs) do
+			bulb.BackgroundTransparency = 0.1 + 0.55 * (0.5 + 0.5 * math.sin(t * 2.2 + i * 1.7))
+		end
 		for _, fl in ipairs(flakes) do
 			fl.Y += fl.Speed * dt
 			if fl.Y > 1.05 then
@@ -1344,6 +1478,7 @@ local function SaveInterface()
 		Tooltips = Library.TooltipsEnabled,
 		NotifySide = Library.NotifySide,
 		MiniButton = Library.MiniButtonEnabled,
+		Language = Library.Language,
 		Look = 3,
 		Colors = {},
 	}
@@ -1372,6 +1507,10 @@ local function LoadInterface()
 		Config.FontMain, Config.FontBold = FontChoices[data.Font], FontChoices[data.Font]
 	end
 	if RoundingScale[data.Rounding] then Library.Rounding = data.Rounding end
+	if type(data.Language) == "string" and Lang.Native[data.Language] then
+		Library.Language = data.Language
+		Lang.Slot = Lang.Index[data.Language]
+	end
 	if type(data.Tooltips) == "boolean" then Library.TooltipsEnabled = data.Tooltips end
 	if type(data.NotifySide) == "string" then Library.NotifySide = data.NotifySide end
 	if type(data.MiniButton) == "boolean" then Library.MiniButtonEnabled = data.MiniButton end
@@ -3773,7 +3912,7 @@ end
 local function BuildServersTab(WindowObj)
 	local TeleportService = game:GetService("TeleportService")
 	local LocalPlayer = Players.LocalPlayer
-	for _, f in ipairs({ "PhantomSrvSort", "PhantomSrvMin", "PhantomSrvMax", "PhantomSrvSearch", "PhantomSrvList", "PhantomSrvTarget", "PhantomSrvJoinId", "PhantomSrvAutoHop", "PhantomSrvHopEvery" }) do
+	for _, f in ipairs({ "PhantomSrvSort", "PhantomSrvMin", "PhantomSrvMax", "PhantomSrvSearch", "PhantomSrvList", "PhantomSrvJoinId", "PhantomSrvJoinPicked" }) do
 		IgnoredFlags[f] = true
 	end
 
@@ -3875,6 +4014,7 @@ local function BuildServersTab(WindowObj)
 	local function Refresh(silent)
 		if State.busy then return end
 		State.busy = true
+		State.refreshedAt = os.clock()
 		CountRow:Set("Loading...")
 		task.spawn(function()
 			local list = Fetch()
@@ -3905,81 +4045,132 @@ local function BuildServersTab(WindowObj)
 		State.search = tostring(v or "")
 		Rebuild()
 	end)
-	ListDrop = Browse:Dropdown("Server", "PhantomSrvList", { "Press Refresh" }, "Press Refresh", "Players, ping and server ID", function() end)
-	Browse:Button("Refresh", "Loads the server list", function()
-		Refresh(false)
-	end)
-	Browse:Button("Join Selected", nil, function()
-		local picked = ListDrop and ListDrop.GetSelected and ListDrop:GetSelected()
+	ListDrop = Browse:Dropdown("Server", "PhantomSrvList", { "Loading..." }, "Loading...", "Players, ping and server ID", function(picked)
+		if not State.joinPicked then return end
 		for _, s in ipairs(State.shown) do
-			if Label(s) == picked then
-				return Join(s)
-			end
+			if Label(s) == picked then return Join(s) end
 		end
-		Library:Notify("Servers", "Pick a server first", 3, "Warning")
+	end)
+	Browse:Toggle("Join When Picked", "PhantomSrvJoinPicked", false, "Clicking a server in the list joins it", function(v)
+		State.joinPicked = v == true
+	end)
+	Browse:Toggle("Auto Refresh", "PhantomSrvAutoRefresh", true, "Updates the list every 30 seconds while the menu is open", function(v)
+		State.autoRefresh = v == true
 	end)
 
-	local Auto = Tab:Section("Quick Join", "Right")
-	local function Best(sortName, pickFn)
-		local list = {}
-		for _, s in ipairs(State.servers) do
-			if not s.current and s.playing < s.max then table.insert(list, s) end
+	State.hopMode, State.hopEvery, State.hopAt = "Random", 15, os.clock()
+	State.maxPing, State.fewest, State.most = 250, 2, Players.MaxPlayers
+	local joinedAt, pingBad = os.clock(), 0
+	local visitedPath, Visited = "PhantomHub/_servers.json", {}
+	pcall(function()
+		for id, at in pairs(HttpService:JSONDecode(readfile(visitedPath))) do
+			if type(at) == "number" and os.time() - at < 3600 then Visited[id] = at end
 		end
-		table.sort(list, pickFn)
-		return list[1]
-	end
-	local function WithList(fn)
-		if #State.servers > 0 then return fn() end
-		CountRow:Set("Loading...")
-		task.spawn(function()
-			local list = Fetch()
-			if #list == 0 then
-				CountRow:Set("Couldn't load")
-				Library:Notify("Servers", "Couldn't load the server list", 4, "Warning")
-				return
-			end
-			State.servers = list
-			Rebuild()
-			fn()
+	end)
+	if game.JobId ~= "" then
+		Visited[game.JobId] = os.time()
+		pcall(function()
+			EnsureFolder("PhantomHub")
+			writefile(visitedPath, HttpService:JSONEncode(Visited))
 		end)
 	end
-	Auto:Button("Join Lowest Ping", nil, function()
-		WithList(function() Join(Best("ping", function(a, b) return a.ping < b.ping end)) end)
+
+	local function PickServer()
+		local function Pool(skip)
+			local out = {}
+			for _, s in ipairs(State.servers) do
+				local fits = not s.current and s.playing < s.max and not (skip and Visited[s.id])
+				if State.hopFew and s.playing < State.fewest then fits = false end
+				if State.hopMany and s.playing > State.most then fits = false end
+				if State.hopPing and s.ping > State.maxPing then fits = false end
+				if fits then table.insert(out, s) end
+			end
+			return out
+		end
+		local pool = Pool(State.skipVisited)
+		if #pool == 0 and State.skipVisited then pool = Pool(false) end
+		if #pool == 0 then return nil end
+		if State.hopMode == "Random" then return pool[math.random(1, #pool)] end
+		local rank = {
+			["Lowest Ping"] = function(s) return s.ping end,
+			["Smallest Server"] = function(s) return s.playing end,
+			["Fullest Server"] = function(s) return -s.playing end,
+			["Target Players"] = function(s) return math.abs(s.playing - State.target) * 10000 + s.ping end,
+		}
+		local score = rank[State.hopMode] or rank["Lowest Ping"]
+		table.sort(pool, function(a, b) return score(a) < score(b) end)
+		return pool[1]
+	end
+
+	local function Hop(reason, stillWanted)
+		if State.hopping then return end
+		State.hopping = true
+		Library:Notify("Servers", reason, 4)
+		task.spawn(function()
+			local ok, list = pcall(Fetch)
+			if ok and #list > 0 then
+				State.servers = list
+				Rebuild()
+			end
+			if not Library.Unloaded and stillWanted() then
+				local pick = PickServer()
+				if pick then
+					Join(pick)
+				else
+					Library:Notify("Servers", "No server matches", 3, "Warning")
+				end
+			end
+			task.wait(60)
+			State.hopping = false
+		end)
+	end
+
+	local Auto = Tab:Section("Auto Server Hop", "Right")
+	Auto:Toggle("Auto Server Hop", "PhantomSrvAutoHop", false, "Moves you to another server on a timer", function(v)
+		State.autoHop = v == true
+		State.hopAt = os.clock()
 	end)
-	Auto:Button("Join Smallest Server", nil, function()
-		WithList(function() Join(Best("small", function(a, b) return a.playing < b.playing end)) end)
+	local NextRow = Auto:Row("Next hop", "Off")
+	Auto:Slider("Hop Every (min)", "PhantomSrvHopEvery", 1, 120, 15, 1, nil, function(v)
+		State.hopEvery = tonumber(v) or 15
 	end)
-	Auto:Button("Join Fullest Server", "The fullest server that still has a free slot", function()
-		WithList(function() Join(Best("big", function(a, b) return a.playing > b.playing end)) end)
+	Auto:Dropdown("Hop To", "PhantomSrvHopMode", { "Random", "Lowest Ping", "Smallest Server", "Fullest Server", "Target Players" }, "Random", "Used by every kind of hop", function(v)
+		State.hopMode = v
 	end)
-	Auto:Slider("Target Players", "PhantomSrvTarget", 1, Players.MaxPlayers, State.target, 1, "Used by Join Target", function(v)
+	Auto:Slider("Target Players", "PhantomSrvTarget", 1, Players.MaxPlayers, State.target, 1, "Used when Hop To is Target Players", function(v)
 		State.target = tonumber(v) or State.target
 	end)
-	Auto:Button("Join Target", "Joins the server closest to Target Players, lowest ping first", function()
-		WithList(function()
-			Join(Best("target", function(a, b)
-				local da, db = math.abs(a.playing - State.target), math.abs(b.playing - State.target)
-				if da == db then return a.ping < b.ping end
-				return da < db
-			end))
-		end)
-	end)
-	Auto:Button("Server Hop", "Joins a random other server", function()
-		WithList(function()
-			local pool = {}
-			for _, s in ipairs(State.servers) do
-				if not s.current and s.playing < s.max then table.insert(pool, s) end
-			end
-			Join(pool[math.random(1, math.max(#pool, 1))])
-		end)
+	Auto:Toggle("Skip Visited Servers", "PhantomSrvSkipVisited", true, "Avoids servers you were in during the last hour", function(v)
+		State.skipVisited = v == true
 	end)
 
-	local Here = Tab:Section("This Server", "Right")
+	local When = Tab:Section("Hop When", "Right")
+	When:Toggle("Ping Is Too High", "PhantomSrvHopPing", false, "Hops if your ping stays too high for 15 seconds", function(v)
+		State.hopPing = v == true
+		pingBad = 0
+	end)
+	When:Slider("Max Ping (ms)", "PhantomSrvMaxPing", 50, 600, 250, 10, nil, function(v)
+		State.maxPing = tonumber(v) or 250
+	end)
+	When:Toggle("Too Few Players", "PhantomSrvHopFew", false, "Hops if fewer players than this are in the server", function(v)
+		State.hopFew = v == true
+	end)
+	When:Slider("Fewest Players", "PhantomSrvFewest", 1, Players.MaxPlayers, math.min(2, Players.MaxPlayers), 1, nil, function(v)
+		State.fewest = tonumber(v) or 2
+	end)
+	When:Toggle("Too Many Players", "PhantomSrvHopMany", false, "Hops if more players than this are in the server", function(v)
+		State.hopMany = v == true
+	end)
+	When:Slider("Most Players", "PhantomSrvMost", 1, Players.MaxPlayers, Players.MaxPlayers, 1, nil, function(v)
+		State.most = tonumber(v) or Players.MaxPlayers
+	end)
+
+	local Here = Tab:Section("This Server")
 	local PingRow = Here:Row("Your ping", "...")
 	local PlayersRow = Here:Row("Players", "")
 	Here:Row("Server ID", game.JobId ~= "" and game.JobId:sub(1, 8) or "Studio")
-	Here:Button("Copy Server ID", "Share it so friends can join the same server", function()
-		CopyLink(game.JobId ~= "" and game.JobId or "Studio session", "Server ID")
+	Here:Toggle("Auto Rejoin", "PhantomSrvAutoRejoin", false, "Joins the game again if you lose connection or go idle", function(v)
+		State.autoRejoin = v == true
 	end)
 	Here:Button("Rejoin", nil, function()
 		Library:Notify("Servers", "Rejoining this server", 3)
@@ -3990,6 +4181,9 @@ local function BuildServersTab(WindowObj)
 				TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
 			end
 		end)
+	end)
+	Here:Button("Copy Server ID", "Share it so friends can join the same server", function()
+		CopyLink(game.JobId ~= "" and game.JobId or "Studio session", "Server ID")
 	end)
 	local joinId = ""
 	local JoinInput = Here:TextBox("Join By ID", "PhantomSrvJoinId", "Paste a server ID", nil, function(v)
@@ -4008,6 +4202,64 @@ local function BuildServersTab(WindowObj)
 		end)
 	end)
 
+	pcall(function()
+		local GuiService = game:GetService("GuiService")
+		local lost = {[277] = true, [278] = true, [279] = true}
+		Track(GuiService.ErrorMessageChanged, function()
+			if not State.autoRejoin or State.rejoining then return end
+			local ok, code = pcall(function() return GuiService:GetErrorCode().Value end)
+			if not ok or not lost[code] then return end
+			State.rejoining = true
+			task.delay(5, function()
+				if State.autoRejoin and not Library.Unloaded then
+					pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+				end
+				task.wait(20)
+				State.rejoining = false
+			end)
+		end)
+	end)
+
+	local function Remaining(sec)
+		sec = math.max(math.ceil(sec), 0)
+		return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+	end
+	local ruleTick = 0
+	Track(RunService.Heartbeat, function()
+		local now = os.clock()
+		if now - ruleTick < 1 then return end
+		ruleTick = now
+		if State.autoRefresh and Library.Open and not State.busy and now - (State.refreshedAt or now) >= 30 then
+			Refresh(true)
+		end
+		if State.autoHop then
+			local left = State.hopEvery * 60 - (now - State.hopAt)
+			NextRow:Set(Remaining(left))
+			if left <= 0 then
+				State.hopAt = now
+				Hop("Looking for a new server", function() return State.autoHop end)
+			end
+		else
+			NextRow:Set("Off")
+		end
+		if now - joinedAt < 60 then return end
+		local here = #Players:GetPlayers()
+		if State.hopPing then
+			local ping = 0
+			pcall(function() ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
+			pingBad = ping > State.maxPing and pingBad + 1 or 0
+			if pingBad >= 15 then
+				pingBad = 0
+				Hop("Your ping is too high", function() return State.hopPing end)
+			end
+		end
+		if State.hopFew and here < State.fewest then
+			Hop("Too few players here", function() return State.hopFew end)
+		elseif State.hopMany and here > State.most then
+			Hop("Too many players here", function() return State.hopMany end)
+		end
+	end)
+
 	local last = 0
 	Track(RunService.Heartbeat, function()
 		local now = os.clock()
@@ -4024,6 +4276,194 @@ local function BuildServersTab(WindowObj)
 		if #State.servers == 0 then Refresh(true) end
 	end)
 	return Tab
+end
+
+local function BuildUpdatePage(win, holder, hidden, gameName)
+	local log = Library.HubConfig.UpdateLog or {}
+	local kinds = {
+		{Key = "Added", Title = "New", Color = "Success", Icon = "sparkles"},
+		{Key = "Improved", Title = "Improved", Color = "Accent", Icon = "rocket"},
+		{Key = "Fixed", Title = "Fixed", Color = "Warning", Icon = "wrench"},
+		{Key = "Removed", Title = "Removed", Color = "Danger", Icon = "bomb"},
+	}
+	local versions = {log}
+	if type(log.History) == "table" then
+		for _, old in ipairs(log.History) do
+			if type(old) == "table" then table.insert(versions, old) end
+		end
+	end
+	local PageObj = {Open = false, Kinds = kinds, Version = 1, Filter = "All"}
+	local function Count(version, key)
+		return type(version[key]) == "table" and #version[key] or 0
+	end
+	local function Total(version)
+		local n = 0
+		for _, kind in ipairs(kinds) do n += Count(version, kind.Key) end
+		return n
+	end
+	PageObj.Count, PageObj.Total = Count, Total
+
+	local Root = New("Frame", {Name = "UpdateLogPage", Size = UDim2.fromScale(1, 1), Active = true, Visible = false, ClipsDescendants = true, ZIndex = 320, BackgroundColor3 = Color3.new(1, 1, 1), Parent = win})
+	Corner(Root, 4)
+	New("UIGradient", {Rotation = 90, Theme = {Color = function() return ColorSequence.new(Theme.BgTop, Theme.BgBottom) end}, Parent = Root})
+	local Body = New("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Parent = Root})
+
+	local Header = New("Frame", {Size = UDim2.new(1, 0, 0, 50), BackgroundTransparency = 1, Active = true, Parent = Body})
+	MakeDraggable(Header, holder)
+	local Back = New("TextButton", {Size = UDim2.fromOffset(96, 30), Position = UDim2.new(0, 14, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), Theme = {BackgroundColor3 = "Container"}, Parent = Header})
+	Corner(Back, 6)
+	New("ImageLabel", {Image = ASSET_CHEVRON, Size = UDim2.fromOffset(14, 14), Rotation = 90, Position = UDim2.new(0, 9, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), Theme = {ImageColor3 = "Text"}, Parent = Back})
+	New("TextLabel", {Text = "Back", TextSize = 14, Size = UDim2.new(1, -36, 1, 0), Position = UDim2.fromOffset(28, 0), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Back})
+	New("TextLabel", {Text = "Update Log", TextSize = 17, Font = Config.FontBold, Size = UDim2.new(1, -240, 1, 0), Position = UDim2.fromOffset(120, 0), Parent = Header})
+	Track(Back.MouseEnter, function() Tween(Back, {BackgroundColor3 = Theme.Hover}, 0.12) end)
+	Track(Back.MouseLeave, function() Tween(Back, {BackgroundColor3 = Theme.Container}, 0.18) end)
+
+	local Hero = New("Frame", {Size = UDim2.new(1, -28, 0, 92), Position = UDim2.fromOffset(14, 54), ClipsDescendants = true, BackgroundColor3 = Color3.new(1, 1, 1), Parent = Body})
+	Corner(Hero, 10)
+	New("UIGradient", {Rotation = 18, Theme = {Color = function() return ColorSequence.new(Theme.Accent, Theme.Accent2) end}, Parent = Hero})
+	for _, ring in ipairs({{150, 0.86, -40}, {96, 0.7, 60}}) do
+		local circle = New("Frame", {Size = UDim2.fromOffset(ring[1], ring[1]), Position = UDim2.new(ring[2], 0, 0, ring[3]), AnchorPoint = Vector2.new(0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.88, Parent = Hero})
+		New("UICorner", {CornerRadius = UDim.new(1, 0), Parent = circle})
+	end
+	local HeroTitle = New("TextLabel", {Text = "", TextSize = 26, Font = PickFont("BuilderSansBold", Config.FontBold), Size = UDim2.new(1, -150, 0, 30), Position = UDim2.fromOffset(20, 19), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "AccentText"}, Parent = Hero})
+	local HeroSub = New("TextLabel", {Text = "", TextSize = 14, TextTransparency = 0.2, Size = UDim2.new(1, -150, 0, 18), Position = UDim2.fromOffset(20, 52), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "AccentText"}, Parent = Hero})
+	local HeroCount = New("TextLabel", {Text = "", TextSize = 34, Font = PickFont("BuilderSansBold", Config.FontBold), Size = UDim2.fromOffset(100, 36), Position = UDim2.new(1, -120, 0, 16), Theme = {TextColor3 = "AccentText"}, Parent = Hero})
+	New("TextLabel", {Text = "Changes", TextSize = 13, TextTransparency = 0.2, Size = UDim2.fromOffset(100, 16), Position = UDim2.new(1, -120, 0, 54), Theme = {TextColor3 = "AccentText"}, Parent = Hero})
+
+	local Chips = New("Frame", {Size = UDim2.new(1, -28, 0, 28), Position = UDim2.fromOffset(14, 156), BackgroundTransparency = 1, Parent = Body})
+	ListLayout(Chips, 8, true, nil, Enum.VerticalAlignment.Center)
+
+	local side = #versions > 1 and 168 or 0
+	local Past
+	if side > 0 then
+		Past = New("ScrollingFrame", {Size = UDim2.new(0, side - 12, 1, -206), Position = UDim2.fromOffset(14, 194), Parent = Body})
+		ListLayout(Past, 6)
+	end
+	local List = New("ScrollingFrame", {Size = UDim2.new(1, -(28 + side), 1, -206), Position = UDim2.fromOffset(14 + side, 194), ScrollBarThickness = 3, Parent = Body})
+	Padding(List, 0, 10, 8, 0)
+	ListLayout(List, 14)
+
+	local function ClearChildren(parent)
+		for _, child in ipairs(parent:GetChildren()) do
+			if child:IsA("GuiObject") then child:Destroy() end
+		end
+	end
+
+	local Render
+	local function Chip(label, count, filter, order, colorKey)
+		local picked = PageObj.Filter == filter
+		local Btn = New("TextButton", {Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = order, Theme = {BackgroundColor3 = picked and colorKey or "Container"}, Parent = Chips})
+		New("UICorner", {CornerRadius = UDim.new(1, 0), Parent = Btn})
+		Padding(Btn, 0, 12, 0, 12)
+		ListLayout(Btn, 6, true, nil, Enum.VerticalAlignment.Center)
+		local function Ink()
+			if not picked then return Theme.TextDark end
+			return Luminance(Theme[colorKey]) > 0.55 and Color3.fromRGB(16, 16, 16) or Color3.new(1, 1, 1)
+		end
+		New("TextLabel", {Text = label, TextSize = 13, Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 1, Theme = {TextColor3 = Ink}, Parent = Btn})
+		New("TextLabel", {Text = tostring(count), TextSize = 12, TextTransparency = 0.25, Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = 2, Theme = {TextColor3 = Ink}, Parent = Btn})
+		Btn.MouseButton1Click:Connect(function()
+			PageObj.Filter = filter
+			Render()
+		end)
+	end
+
+	local function Card(parent, entry, kind, order, step)
+		local title, text = entry, nil
+		if type(entry) == "table" then title, text = entry.Title or entry[1] or "", entry.Text or entry[2] end
+		local Box = New("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order, Theme = {BackgroundColor3 = "Section"}, Parent = parent})
+		New("UICorner", {CornerRadius = UDim.new(0, 8), Parent = Box})
+		New("UIStroke", {ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0.35, Theme = {Color = "Stroke"}, Parent = Box})
+		Padding(Box, 10, 12, 10, 10)
+		local Tile = New("Frame", {Size = UDim2.fromOffset(28, 28), BackgroundTransparency = 0.82, Theme = {BackgroundColor3 = kind.Color}, Parent = Box})
+		New("UICorner", {CornerRadius = UDim.new(0, 7), Parent = Tile})
+		IconImage(Tile, kind.Icon, 15, {Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5), Theme = {ImageColor3 = kind.Color}})
+		local Words = New("Frame", {Size = UDim2.new(1, -38, 0, 0), Position = UDim2.fromOffset(38, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = Box})
+		ListLayout(Words, 2)
+		local Head = New("TextLabel", {Text = tostring(title), TextSize = 15, TextWrapped = true, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Left, Parent = Words})
+		New("UISizeConstraint", {MinSize = Vector2.new(0, text and 18 or 28), Parent = Head})
+		if text and text ~= "" then
+			New("TextLabel", {Text = tostring(text), TextSize = 13, TextWrapped = true, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, TextXAlignment = Enum.TextXAlignment.Left, Theme = {TextColor3 = function() return Theme.TextDark:Lerp(Theme.Text, 0.45) end}, Parent = Words})
+		end
+		local Pop = New("UIScale", {Scale = 0.94, Parent = Box})
+		task.delay(step * 0.03, function()
+			if Pop.Parent then Tween(Pop, {Scale = 1}, 0.35) end
+		end)
+	end
+
+	function Render()
+		local version = versions[PageObj.Version]
+		ClearChildren(Chips)
+		ClearChildren(List)
+		HeroTitle.Text = tostring(version.Title or "What's New")
+		local date = tostring(version.Date or "")
+		HeroSub.Text = date ~= "" and (gameName .. "  -  " .. date) or gameName
+		HeroCount.Text = tostring(Total(version))
+		Chip("All", Total(version), "All", 0, "Accent")
+		local wide = List.AbsoluteSize.X / UIScaleValue() >= 430
+		local step = 0
+		for k, kind in ipairs(kinds) do
+			local n = Count(version, kind.Key)
+			if n > 0 then
+				Chip(kind.Title, n, kind.Key, k, kind.Color)
+				if PageObj.Filter == "All" or PageObj.Filter == kind.Key then
+					local Group = New("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = k, Parent = List})
+					ListLayout(Group, 8)
+					New("TextLabel", {Text = kind.Title, TextSize = 15, Font = Config.FontBold, Size = UDim2.new(1, 0, 0, 18), LayoutOrder = 1, TextXAlignment = Enum.TextXAlignment.Left, Theme = {TextColor3 = kind.Color}, Parent = Group})
+					local Cols = New("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2, Parent = Group})
+					local Left = New("Frame", {Size = wide and UDim2.new(0.5, -4, 0, 0) or UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = Cols})
+					ListLayout(Left, 8)
+					local Right = Left
+					if wide then
+						Right = New("Frame", {Size = UDim2.new(0.5, -4, 0, 0), Position = UDim2.new(0.5, 4, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = Cols})
+						ListLayout(Right, 8)
+					end
+					for i, entry in ipairs(version[kind.Key]) do
+						step += 1
+						Card(i % 2 == 1 and Left or Right, entry, kind, i, step)
+					end
+				end
+			end
+		end
+		List.CanvasPosition = Vector2.new()
+		if Past then
+			ClearChildren(Past)
+			for v, old in ipairs(versions) do
+				local on = v == PageObj.Version
+				local Btn = New("TextButton", {Size = UDim2.new(1, -4, 0, 46), LayoutOrder = v, Theme = {BackgroundColor3 = on and "Container" or "Section"}, Parent = Past})
+				New("UICorner", {CornerRadius = UDim.new(0, 8), Parent = Btn})
+				if on then New("Frame", {Size = UDim2.new(0, 3, 1, -18), Position = UDim2.new(0, 5, 0.5, 0), AnchorPoint = Vector2.new(0, 0.5), Theme = {BackgroundColor3 = "Accent"}, Parent = Btn}) end
+				New("TextLabel", {Text = v == 1 and "Latest" or tostring(old.Title or "Update"), TextSize = 14, Size = UDim2.new(1, -24, 0, 18), Position = UDim2.fromOffset(15, 5), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Btn})
+				New("TextLabel", {Text = tostring(old.Date or ""), TextSize = 12, Size = UDim2.new(1, -24, 0, 14), Position = UDim2.fromOffset(15, 24), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "TextDark"}, Parent = Btn})
+				Btn.MouseButton1Click:Connect(function()
+					PageObj.Version, PageObj.Filter = v, "All"
+					Render()
+				end)
+			end
+		end
+	end
+
+	function PageObj:Show()
+		if PageObj.Open then return end
+		PageObj.Open = true
+		PageObj.Version, PageObj.Filter = 1, "All"
+		HideTooltip()
+		for _, obj in ipairs(hidden) do obj.Visible = false end
+		Root.Visible = true
+		Body.Position = UDim2.fromOffset(0, 26)
+		Render()
+		Tween(Body, {Position = UDim2.new()}, 0.4)
+	end
+	function PageObj:Hide()
+		if not PageObj.Open then return end
+		PageObj.Open = false
+		Root.Visible = false
+		for _, obj in ipairs(hidden) do obj.Visible = true end
+	end
+	Track(Back.MouseButton1Click, function() PageObj:Hide() end)
+	function Library:OpenUpdateLog() PageObj:Show() end
+	function Library:CloseUpdateLog() PageObj:Hide() end
+	return PageObj
 end
 
 function Library:CreateWindow(options)
@@ -4140,7 +4580,11 @@ function Library:CreateWindow(options)
 	pcall(ApplyIcon, GearBtn:FindFirstChildOfClass("ImageLabel"), "settings")
 	ThemeBind(GearBtn, {Visible = TT})
 	ApplyTooltip(GearBtn, "Settings")
-	for _, b in ipairs({CloseBtn, MinBtn, GearBtn}) do
+	local LangBtn = TopButton("", -71, "Text")
+	pcall(ApplyIcon, LangBtn:FindFirstChildOfClass("ImageLabel"), "globe")
+	ThemeBind(LangBtn, {Position = function() return UDim2.new(1, TT() and -101 or -71, 0.5, 0) end})
+	ApplyTooltip(LangBtn, "Language")
+	for _, b in ipairs({CloseBtn, MinBtn, GearBtn, LangBtn}) do
 		ThemeBind(b, {Size = function() return TT() and UDim2.fromOffset(22, 22) or UDim2.fromOffset(26, 26) end})
 	end
 
@@ -4148,7 +4592,7 @@ function Library:CreateWindow(options)
 		BackgroundColor3 = "Container",
 		Size = function() return TT() and UDim2.fromOffset(170, 20) or UDim2.fromOffset(220, 26) end,
 		Position = function()
-			return TT() and UDim2.new(1, -100, 0.5, 0) or UDim2.new(1, -76, 0.5, 0)
+			return TT() and UDim2.new(1, -130, 0.5, 0) or UDim2.new(1, -106, 0.5, 0)
 		end,
 	}, Parent = Topbar})
 	Corner(SearchBox, SMALL_R)
@@ -4342,7 +4786,7 @@ function Library:CreateWindow(options)
 	RefreshDecor()
 
 	local SearchResults = New("Frame", {Size = UDim2.fromOffset(300, 0), AnchorPoint = Vector2.new(1, 0), ClipsDescendants = true, Visible = false, ZIndex = 300, Theme = {BackgroundColor3 = "Topbar", Position = function()
-		return TT() and UDim2.new(1, -100, 0, TopH() + 4) or UDim2.new(1, -76, 0, TOP + 4)
+		return TT() and UDim2.new(1, -130, 0, TopH() + 4) or UDim2.new(1, -106, 0, TOP + 4)
 	end}, Parent = Window})
 	Corner(SearchResults, 5)
 	Stroke(SearchResults, "Stroke", 0)
@@ -4362,11 +4806,11 @@ function Library:CreateWindow(options)
 		ActiveMenu = nil
 		Tween(m, {Size = UDim2.fromOffset(m.Size.X.Offset, 0)}, 0.15).Completed:Connect(function() m:Destroy() end)
 	end
-	local function OpenMenu(anchor, items, current, onPick)
+	local function OpenMenu(anchor, items, current, onPick, width)
 		CloseMenu()
 		local sc = UIScaleValue()
 		local rel = (anchor.AbsolutePosition - Window.AbsolutePosition) / sc
-		local w, h = 104, #items * 28 + 8
+		local w, h = width or 104, #items * 28 + 8
 		local Menu = New("Frame", {Size = UDim2.fromOffset(w, 0), Position = UDim2.fromOffset(rel.X + anchor.AbsoluteSize.X / sc - w, rel.Y + anchor.AbsoluteSize.Y / sc + 4), ClipsDescendants = true, ZIndex = 360, Theme = {BackgroundColor3 = "Topbar"}, Parent = PopupLayer})
 		Corner(Menu, 4)
 		Stroke(Menu, "Stroke", 0)
@@ -4394,6 +4838,12 @@ function Library:CreateWindow(options)
 	end)
 
 	
+	Track(LangBtn.MouseButton1Click, function()
+		OpenMenu(LangBtn, Lang.Names, Lang.Native[Library.Language], function(picked)
+			Library:SetLanguage(Lang.ByNative[picked])
+		end, 160)
+	end)
+
 	local openToken = 0
 	local function SetBlur()
 		pcall(function()
@@ -4544,6 +4994,7 @@ function Library:CreateWindow(options)
 		end
 		if page.Visible then return end
 		page.Visible = true
+		if Lang.Slot then task.delay(0.1, function() pcall(Lang.Fit, page) end) end
 		page.Position = UDim2.fromOffset(10, 26)
 		Tween(page, {Position = UDim2.fromOffset(10, 10)}, 0.4)
 	end
@@ -4742,7 +5193,7 @@ function Library:CreateWindow(options)
 	local function GoToResult(entry, inst)
 		if entry.Activate then entry.Activate() end
 		task.delay(0.05, function()
-			if not inst or not inst.Parent then return end
+			if not inst oar not inst.Parent then return end
 			local page = entry.Page
 			if page then
 				RunService.RenderStepped:Wait()
@@ -4780,19 +5231,22 @@ function Library:CreateWindow(options)
 		for _, c in ipairs(ResultsList:GetChildren()) do
 			if c:IsA("TextButton") then c:Destroy() end
 		end
-		query = tostring(query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+		query = Lang.Lower(query or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local function Hit(text)
+			return Lang.Lower(text):find(query, 1, true) ~= nil or Lang.Lower(TR(text)):find(query, 1, true) ~= nil
+		end
 		if #query < 2 then
 			ShowResults(0)
 			return
 		end
 		local count = 0
 		for _, entry in ipairs(Library.SearchIndex) do
-			if count < 40 and entry.Tab:lower():find(query, 1, true) then
+			if count < 40 and Hit(entry.Tab) then
 				count += 1
 				AddResultRow("Tab", entry.Tab, count, function() entry.Activate() end)
 			end
 			for _, sec in ipairs(entry.Sections) do
-				if count < 40 and sec.Title and tostring(sec.Title):lower():find(query, 1, true) then
+				if count < 40 and sec.Title and Hit(tostring(sec.Title)) then
 					count += 1
 					local secInst = sec.Instance
 					AddResultRow(entry.Tab, sec.Title, count, function() GoToResult(entry, secInst) end)
@@ -4801,7 +5255,7 @@ function Library:CreateWindow(options)
 					if count >= 40 then break end
 					local nm = tostring(item.Name or "")
 					local plain = nm:gsub("<[^>]->", "")
-					if plain ~= "" and plain:lower():find(query, 1, true) then
+					if plain ~= "" and Hit(plain) then
 						count += 1
 						local inst = item.Instance
 						AddResultRow(entry.Tab, plain, count, function() GoToResult(entry, inst) end)
@@ -4874,6 +5328,18 @@ function Library:CreateWindow(options)
 		Notes:Button("Send a test notification", nil, function()
 			Library:Notify("Test", "This is how notifications look.", 3, "Success")
 		end)
+
+		local LangSec = General:Section("Language", "Right")
+		IgnoredFlags.UILanguage = true
+		Library.Flags.UILanguage = nil
+		local LangPicker = LangSec:Dropdown("Menu language", "UILanguage", Lang.Names, Lang.Native[Library.Language], nil, function(picked)
+			Library:SetLanguage(Lang.ByNative[picked])
+		end)
+		table.insert(Lang.Hooks, function()
+			local native = Lang.Native[Library.Language]
+			if LangPicker:GetSelected() ~= native then LangPicker:Set(native) end
+		end)
+		LangSec:Label("You can also use the globe at the top of the menu.")
 
 		local Session = General:Section("Session", "Right")
 		Session:Row("Profiles folder", Config.ConfigFolder)
@@ -4952,7 +5418,7 @@ function Library:CreateWindow(options)
 			if Library.Open then Tween(MainScale, {Scale = EffectiveScale()}, 0.3) end
 			MarkInterface()
 		end)
-		StyleSec:Toggle("Seasonal decorations", "DecorToggle", Library.DecorEnabled, "Cobwebs on Halloween, snow on Christmas", function(state)
+		StyleSec:Toggle("Seasonal decorations", "DecorToggle", Library.DecorEnabled, "Cobwebs on Halloween, snow and lights on Christmas", function(state)
 			Library.DecorEnabled = state
 			RefreshDecor()
 			MarkInterface()
@@ -5133,16 +5599,23 @@ function Library:CreateWindow(options)
 	end)
 
 	local log = Library.HubConfig.UpdateLog or {}
-	local hasAdded = type(log.Added) == "table" and #log.Added > 0
-	local hasFixed = type(log.Fixed) == "table" and #log.Fixed > 0
-	if hasAdded or hasFixed then
-		local Changelog = InfoTab:Section("Changelog", "Right")
-		if log.Date and log.Date ~= "" then
-			Changelog:Row("Released", log.Date)
-			Changelog:Divider()
+	local LogPage = BuildUpdatePage(Window, Holder, {Sidebar, MainPages, Topbar}, GameName)
+	if LogPage.Total(log) > 0 then
+		local Latest = InfoTab:Section("Update Log", "Right")
+		local Banner = New("TextButton", {Size = UDim2.new(1, 0, 0, 84), ClipsDescendants = true, BackgroundColor3 = Color3.new(1, 1, 1), LayoutOrder = Latest._NextOrder(), Parent = Latest.Content})
+		Corner(Banner, 8)
+		New("UIGradient", {Rotation = 18, Theme = {Color = function() return ColorSequence.new(Theme.Accent, Theme.Accent2) end}, Parent = Banner})
+		New("TextLabel", {Text = tostring(log.Title or "What's New"), TextSize = 20, Font = PickFont("BuilderSansBold", Config.FontBold), Size = UDim2.new(1, -60, 0, 24), Position = UDim2.fromOffset(16, 16), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "AccentText"}, Parent = Banner})
+		New("TextLabel", {Text = "Click to see everything", TextSize = 13, TextTransparency = 0.2, Size = UDim2.new(1, -60, 0, 18), Position = UDim2.fromOffset(16, 44), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "AccentText"}, Parent = Banner})
+		local Arrow = New("ImageLabel", {Image = ASSET_CHEVRON, Size = UDim2.fromOffset(20, 20), Rotation = -90, Position = UDim2.new(1, -18, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), Theme = {ImageColor3 = "AccentText"}, Parent = Banner})
+		Track(Banner.MouseEnter, function() Tween(Arrow, {Position = UDim2.new(1, -12, 0.5, 0)}, 0.2) end)
+		Track(Banner.MouseLeave, function() Tween(Arrow, {Position = UDim2.new(1, -18, 0.5, 0)}, 0.25) end)
+		Track(Banner.MouseButton1Click, function() LogPage:Show() end)
+		if log.Date and log.Date ~= "" then Latest:Row("Released", log.Date) end
+		for _, kind in ipairs(LogPage.Kinds) do
+			local n = LogPage.Count(log, kind.Key)
+			if n > 0 then Latest:Row(kind.Title, n) end
 		end
-		if hasAdded then for _, v in ipairs(log.Added) do Changelog:Bullet(tostring(v), "added") end end
-		if hasFixed then for _, v in ipairs(log.Fixed) do Changelog:Bullet(tostring(v), "fixed") end end
 	end
 
 	local Links = InfoTab:Section(Library.HubConfig.Name, "Right")
@@ -5193,5 +5666,147 @@ function Library:CreateWindow(options)
 	task.defer(function() ShowWindow(true) end)
 	return WindowObj
 end
+
+Library:AddTranslations([==[
+Servers¦Серверы¦Servidores¦Servidores¦服务器¦सर्वर¦الخوادم¦Serveurs¦সার্ভার¦Server
+Browse¦Обзор¦Explorar¦Explorar¦浏览¦ब्राउज़ करें¦تصفح¦Parcourir¦ব্রাউজ¦Jelajahi
+Servers found¦Найдено¦Servidores encontrados¦Servidores encontrados¦找到的服务器¦मिले सर्वर¦الخوادم الموجودة¦Serveurs trouvés¦পাওয়া সার্ভার¦Server ditemukan
+Not loaded¦Не загружено¦Não carregado¦Sin cargar¦未加载¦लोड नहीं हुआ¦غير محمل¦Non chargé¦লোড হয়নি¦Belum dimuat
+Loading...¦Загрузка...¦Carregando...¦Cargando...¦加载中...¦लोड हो रहा है...¦جارٍ التحميل...¦Chargement...¦লোড হচ্ছে...¦Memuat...
+Couldn't load¦Не удалось загрузить¦Não foi possível carregar¦No se pudo cargar¦无法加载¦लोड नहीं हो सका¦تعذر التحميل¦Échec du chargement¦লোড করা যায়নি¦Gagal memuat
+Sort By¦Сортировка¦Ordenar por¦Ordenar por¦排序方式¦इसके अनुसार छाँटें¦ترتيب حسب¦Trier par¦সাজানোর ধরন¦Urutkan
+Lowest Players¦Меньше игроков¦Menos jogadores¦Menos jugadores¦玩家最少¦सबसे कम खिलाड़ी¦أقل عدد لاعبين¦Moins de joueurs¦সবচেয়ে কম খেলোয়াড়¦Pemain paling sedikit
+Highest Players¦Больше игроков¦Mais jogadores¦Más jugadores¦玩家最多¦सबसे ज़्यादा खिलाड़ी¦أكبر عدد لاعبين¦Plus de joueurs¦সবচেয়ে বেশি খেলোয়াড়¦Pemain paling banyak
+Middle Players¦Среднее число игроков¦Quantidade média¦Cantidad media¦玩家适中¦मध्यम खिलाड़ी¦عدد متوسط¦Nombre moyen¦মাঝামাঝি খেলোয়াড়¦Pemain sedang
+Lowest Ping¦Низкий пинг¦Menor ping¦Menor ping¦最低延迟¦सबसे कम पिंग¦أقل بنق¦Ping le plus bas¦সবচেয়ে কম পিং¦Ping terendah
+Highest Ping¦Высокий пинг¦Maior ping¦Mayor ping¦最高延迟¦सबसे ज़्यादा पिंग¦أعلى بنق¦Ping le plus haut¦সবচেয়ে বেশি পিং¦Ping tertinggi
+Min Players¦Мин. игроков¦Mín. de jogadores¦Mín. de jugadores¦最少玩家¦न्यूनतम खिलाड़ी¦الحد الأدنى للاعبين¦Joueurs min.¦সর্বনিম্ন খেলোয়াড়¦Pemain min.
+Max Players¦Макс. игроков¦Máx. de jogadores¦Máx. de jugadores¦最多玩家¦अधिकतम खिलाड़ी¦الحد الأقصى للاعبين¦Joueurs max.¦সর্বোচ্চ খেলোয়াড়¦Pemain maks.
+Search¦Поиск¦Pesquisar¦Buscar¦搜索¦खोजें¦بحث¦Rechercher¦খুঁজুন¦Cari
+Part of a server ID¦Часть ID сервера¦Parte do ID do servidor¦Parte del ID del servidor¦服务器 ID 的一部分¦सर्वर ID का हिस्सा¦جزء من معرف الخادم¦Partie de l'ID du serveur¦সার্ভার আইডির অংশ¦Sebagian ID server
+Server¦Сервер¦Servidor¦Servidor¦服务器¦सर्वर¦الخادم¦Serveur¦সার্ভার¦Server
+Join When Picked¦Входить при выборе¦Entrar ao escolher¦Unirse al elegir¦选中即加入¦चुनने पर जुड़ें¦الانضمام عند الاختيار¦Rejoindre au choix¦বাছাই করলে যোগ দিন¦Gabung saat dipilih
+Auto Refresh¦Автообновление¦Atualização automática¦Actualización automática¦自动刷新¦ऑटो रिफ्रेश¦تحديث تلقائي¦Actualisation auto¦অটো রিফ্রেশ¦Segarkan otomatis
+Auto Server Hop¦Автосмена сервера¦Troca automática de servidor¦Cambio automático de servidor¦自动换服¦ऑटो सर्वर बदलें¦تبديل الخادم تلقائيًا¦Changement auto de serveur¦অটো সার্ভার বদল¦Pindah server otomatis
+Next hop¦Смена через¦Próxima troca¦Próximo cambio¦下次换服¦अगला बदलाव¦التبديل التالي¦Prochain changement¦পরবর্তী বদল¦Pindah berikutnya
+Off¦Выкл.¦Desligado¦Desactivado¦关闭¦बंद¦إيقاف¦Désactivé¦বন্ধ¦Nonaktif
+Hop Every (min)¦Каждые (мин)¦Trocar a cada (min)¦Cambiar cada (min)¦换服间隔（分钟）¦हर बार बदलें (मिनट)¦التبديل كل (دقيقة)¦Changer toutes les (min)¦প্রতি (মিনিট) বদল¦Pindah tiap (mnt)
+Hop To¦Куда¦Trocar para¦Cambiar a¦换服目标¦किस सर्वर पर जाएँ¦الانتقال إلى¦Aller vers¦কোথায় যাবে¦Pindah ke
+Random¦Случайно¦Aleatório¦Aleatorio¦随机¦रैंडम¦عشوائي¦Aléatoire¦এলোমেলো¦Acak
+Smallest Server¦Меньше всего¦Servidor mais vazio¦Servidor más vacío¦人数最少的服务器¦सबसे छोटा सर्वर¦أصغر خادم¦Serveur le moins rempli¦সবচেয়ে ছোট সার্ভার¦Server tersepi
+Fullest Server¦Больше всего¦Servidor mais cheio¦Servidor más lleno¦人数最多的服务器¦सबसे भरा सर्वर¦أكثر خادم امتلاءً¦Serveur le plus rempli¦সবচেয়ে ভরা সার্ভার¦Server terpenuh
+Target Players¦Нужно игроков¦Jogadores desejados¦Jugadores deseados¦目标玩家数¦लक्षित खिलाड़ी¦عدد اللاعبين المطلوب¦Joueurs visés¦কাঙ্ক্ষিত খেলোয়াড়¦Target pemain
+Skip Visited Servers¦Пропускать посещённые¦Pular servidores visitados¦Omitir servidores visitados¦跳过去过的服务器¦देखे गए सर्वर छोड़ें¦تخطي الخوادم السابقة¦Ignorer les serveurs visités¦দেখা সার্ভার বাদ দিন¦Lewati server lama
+Hop When¦Менять сервер, если¦Trocar quando¦Cambiar cuando¦换服条件¦कब बदलें¦التبديل عندما¦Changer quand¦কখন বদলাবে¦Pindah saat
+Ping Is Too High¦Слишком высокий пинг¦Ping muito alto¦Ping demasiado alto¦延迟过高¦पिंग बहुत ज़्यादा¦البنق مرتفع جدًا¦Ping trop élevé¦পিং খুব বেশি¦Ping terlalu tinggi
+Max Ping¦Макс. пинг¦Ping máximo¦Ping máximo¦最高延迟¦अधिकतम पिंग¦أقصى بنق¦Ping maximum¦সর্বোচ্চ পিং¦Ping maksimum
+Too Few Players¦Слишком мало игроков¦Poucos jogadores¦Pocos jugadores¦玩家太少¦बहुत कम खिलाड़ी¦عدد اللاعبين قليل جدًا¦Trop peu de joueurs¦খেলোয়াড় খুব কম¦Pemain terlalu sedikit
+Fewest Players¦Минимум игроков¦Mínimo de jogadores¦Mínimo de jugadores¦玩家下限¦सबसे कम सीमा¦أدنى عدد لاعبين¦Minimum de joueurs¦ন্যূনতম খেলোয়াড়¦Batas bawah pemain
+Too Many Players¦Слишком много игроков¦Muitos jogadores¦Demasiados jugadores¦玩家太多¦बहुत ज़्यादा खिलाड़ी¦عدد اللاعبين كبير جدًا¦Trop de joueurs¦খেলোয়াড় খুব বেশি¦Pemain terlalu banyak
+Most Players¦Максимум игроков¦Máximo de jogadores¦Máximo de jugadores¦玩家上限¦सबसे ज़्यादा सीमा¦أقصى عدد لاعبين¦Maximum de joueurs¦সর্বাধিক খেলোয়াড়¦Batas atas pemain
+This Server¦Этот сервер¦Este servidor¦Este servidor¦当前服务器¦यह सर्वर¦هذا الخادم¦Ce serveur¦এই সার্ভার¦Server ini
+Your ping¦Ваш пинг¦Seu ping¦Tu ping¦你的延迟¦आपका पिंग¦بنقك¦Votre ping¦আপনার পিং¦Ping kamu
+Players¦Игроки¦Jogadores¦Jugadores¦玩家¦खिलाड़ी¦اللاعبون¦Joueurs¦খেলোয়াড়¦Pemain
+Server ID¦ID сервера¦ID do servidor¦ID del servidor¦服务器 ID¦सर्वर ID¦معرف الخادم¦ID du serveur¦সার্ভার আইডি¦ID server
+Auto Rejoin¦Автопереподключение¦Reentrar automaticamente¦Reconexión automática¦自动重新加入¦ऑटो रीजॉइन¦إعادة الانضمام تلقائيًا¦Reconnexion auto¦অটো পুনরায় যোগ¦Gabung ulang otomatis
+Rejoin¦Переподключиться¦Reentrar¦Volver a entrar¦重新加入¦फिर से जुड़ें¦إعادة الانضمام¦Se reconnecter¦আবার যোগ দিন¦Gabung ulang
+Copy Server ID¦Скопировать ID сервера¦Copiar ID do servidor¦Copiar ID del servidor¦复制服务器 ID¦सर्वर ID कॉपी करें¦نسخ معرف الخادم¦Copier l'ID du serveur¦সার্ভার আইডি কপি করুন¦Salin ID server
+Join By ID¦Войти по ID¦Entrar por ID¦Unirse por ID¦通过 ID 加入¦ID से जुड़ें¦الانضمام بالمعرف¦Rejoindre par ID¦আইডি দিয়ে যোগ দিন¦Gabung lewat ID
+Paste a server ID¦Вставьте ID сервера¦Cole um ID de servidor¦Pega un ID de servidor¦粘贴服务器 ID¦सर्वर ID पेस्ट करें¦الصق معرف الخادم¦Collez un ID de serveur¦সার্ভার আইডি পেস্ট করুন¦Tempel ID server
+Join That Server¦Войти на этот сервер¦Entrar nesse servidor¦Unirse a ese servidor¦加入该服务器¦उस सर्वर से जुड़ें¦الانضمام إلى ذلك الخادم¦Rejoindre ce serveur¦ওই সার্ভারে যোগ দিন¦Gabung ke server itu
+Looking for a new server¦Ищу новый сервер¦Procurando outro servidor¦Buscando otro servidor¦正在寻找新服务器¦नया सर्वर खोज रहे हैं¦جارٍ البحث عن خادم جديد¦Recherche d'un nouveau serveur¦নতুন সার্ভার খোঁজা হচ্ছে¦Mencari server baru
+Your ping is too high¦Ваш пинг слишком высокий¦Seu ping está muito alto¦Tu ping es demasiado alto¦你的延迟过高¦आपका पिंग बहुत ज़्यादा है¦بنقك مرتفع جدًا¦Votre ping est trop élevé¦আপনার পিং খুব বেশি¦Ping kamu terlalu tinggi
+Too few players here¦Здесь слишком мало игроков¦Há poucos jogadores aqui¦Hay pocos jugadores aquí¦这里玩家太少¦यहाँ बहुत कम खिलाड़ी हैं¦عدد اللاعبين هنا قليل¦Trop peu de joueurs ici¦এখানে খেলোয়াড় খুব কম¦Pemain di sini terlalu sedikit
+Too many players here¦Здесь слишком много игроков¦Há muitos jogadores aqui¦Hay demasiados jugadores aquí¦这里玩家太多¦यहाँ बहुत ज़्यादा खिलाड़ी हैं¦عدد اللاعبين هنا كبير¦Trop de joueurs ici¦এখানে খেলোয়াড় খুব বেশি¦Pemain di sini terlalu banyak
+No server matches¦Нет подходящих серверов¦Nenhum servidor compatível¦Ningún servidor coincide¦没有匹配的服务器¦कोई मेल खाता सर्वर नहीं¦لا يوجد خادم مطابق¦Aucun serveur ne correspond¦মিল আছে এমন সার্ভার নেই¦Tidak ada server yang cocok
+Settings¦Настройки¦Configurações¦Ajustes¦设置¦सेटिंग्स¦الإعدادات¦Paramètres¦সেটিংস¦Pengaturan
+General¦Общие¦Geral¦General¦常规¦सामान्य¦عام¦Général¦সাধারণ¦Umum
+Appearance¦Внешний вид¦Aparência¦Apariencia¦外观¦दिखावट¦المظهر¦Apparence¦চেহারা¦Tampilan
+Keybinds¦Клавиши¦Teclas¦Teclas¦按键绑定¦कीबाइंड¦الاختصارات¦Raccourcis¦কীবাইন্ড¦Tombol pintas
+Configs¦Конфиги¦Configurações salvas¦Perfiles guardados¦配置¦कॉन्फ़िग¦ملفات الإعداد¦Configurations¦কনফিগ¦Konfigurasi
+Interface¦Интерфейс¦Interface¦Interfaz¦界面¦इंटरफ़ेस¦الواجهة¦Interface¦ইন্টারফেস¦Antarmuka
+Language¦Язык¦Idioma¦Idioma¦语言¦भाषा¦اللغة¦Langue¦ভাষা¦Bahasa
+Menu language¦Язык меню¦Idioma do menu¦Idioma del menú¦菜单语言¦मेनू की भाषा¦لغة القائمة¦Langue du menu¦মেনুর ভাষা¦Bahasa menu
+You can also use the globe at the top of the menu.¦Ещё можно нажать на глобус вверху меню.¦Você também pode usar o globo no topo do menu.¦También puedes usar el globo en la parte superior del menú.¦也可以使用菜单顶部的地球图标。¦आप मेनू के ऊपर बने ग्लोब का भी इस्तेमाल कर सकते हैं।¦يمكنك أيضًا استخدام رمز الكرة الأرضية أعلى القائمة.¦Vous pouvez aussi utiliser le globe en haut du menu.¦মেনুর উপরের গ্লোবটিও ব্যবহার করতে পারেন।¦Kamu juga bisa memakai ikon globe di atas menu.
+Watermark¦Водяной знак¦Marca d'água¦Marca de agua¦水印¦वॉटरमार्क¦العلامة المائية¦Filigrane¦ওয়াটারমার্ক¦Tanda air
+Reopen button¦Кнопка открытия¦Botão de reabrir¦Botón para reabrir¦重新打开按钮¦दोबारा खोलने का बटन¦زر إعادة الفتح¦Bouton de réouverture¦আবার খোলার বোতাম¦Tombol buka lagi
+Tooltips¦Подсказки¦Dicas¦Sugerencias¦提示¦टूलटिप्स¦التلميحات¦Infobulles¦টুলটিপ¦Petunjuk
+Animations¦Анимации¦Animações¦Animaciones¦动画¦एनिमेशन¦الحركات¦Animations¦অ্যানিমেশন¦Animasi
+Free mouse¦Свободная мышь¦Mouse livre¦Ratón libre¦释放鼠标¦फ्री माउस¦تحرير الفأرة¦Souris libre¦মুক্ত মাউস¦Mouse bebas
+Console¦Консоль¦Console¦Consola¦控制台¦कंसोल¦وحدة التحكم¦Console¦কনসোল¦Konsol
+Notifications¦Уведомления¦Notificações¦Notificaciones¦通知¦सूचनाएँ¦الإشعارات¦Notifications¦নোটিফিকেশন¦Notifikasi
+Position¦Положение¦Posição¦Posición¦位置¦स्थान¦الموضع¦Position¦অবস্থান¦Posisi
+Bottom right¦Внизу справа¦Inferior direito¦Abajo a la derecha¦右下¦नीचे दाएँ¦أسفل اليمين¦En bas à droite¦নিচে ডানে¦Kanan bawah
+Top right¦Вверху справа¦Superior direito¦Arriba a la derecha¦右上¦ऊपर दाएँ¦أعلى اليمين¦En haut à droite¦উপরে ডানে¦Kanan atas
+Bottom left¦Внизу слева¦Inferior esquerdo¦Abajo a la izquierda¦左下¦नीचे बाएँ¦أسفل اليسار¦En bas à gauche¦নিচে বামে¦Kiri bawah
+Top left¦Вверху слева¦Superior esquerdo¦Arriba a la izquierda¦左上¦ऊपर बाएँ¦أعلى اليسار¦En haut à gauche¦উপরে বামে¦Kiri atas
+Send a test notification¦Отправить тестовое уведомление¦Enviar notificação de teste¦Enviar notificación de prueba¦发送测试通知¦टेस्ट सूचना भेजें¦إرسال إشعار تجريبي¦Envoyer une notification test¦পরীক্ষামূলক নোটিফিকেশন পাঠান¦Kirim notifikasi uji
+Session¦Сессия¦Sessão¦Sesión¦会话¦सत्र¦الجلسة¦Session¦সেশন¦Sesi
+Profiles folder¦Папка профилей¦Pasta de perfis¦Carpeta de perfiles¦配置文件夹¦प्रोफ़ाइल फ़ोल्डर¦مجلد الملفات¦Dossier des profils¦প্রোফাইল ফোল্ডার¦Folder profil
+Unload hub¦Выгрузить хаб¦Descarregar hub¦Descargar hub¦卸载脚本¦हब बंद करें¦إلغاء تحميل السكربت¦Décharger le hub¦হাব আনলোড করুন¦Tutup hub
+Click again to unload¦Нажмите ещё раз¦Clique de novo para descarregar¦Haz clic otra vez¦再次点击卸载¦बंद करने के लिए फिर क्लिक करें¦انقر مرة أخرى للإلغاء¦Cliquez encore pour décharger¦আনলোড করতে আবার ক্লিক করুন¦Klik lagi untuk menutup
+Look¦Вид¦Visual¦Aspecto¦外观¦लुक¦الشكل¦Apparence¦লুক¦Gaya visual
+Style¦Стиль¦Estilo¦Estilo¦样式¦स्टाइल¦النمط¦Style¦স্টাইল¦Gaya
+Theme¦Тема¦Tema¦Tema¦主题¦थीम¦السمة¦Thème¦থিম¦Tema
+Preset¦Пресет¦Predefinição¦Preajuste¦预设¦प्रीसेट¦إعداد جاهز¦Préréglage¦প্রিসেট¦Preset
+Accent¦Акцент¦Destaque¦Color principal¦强调色¦एक्सेंट¦اللون المميز¦Accent¦অ্যাকসেন্ট¦Aksen
+Colors¦Цвета¦Cores¦Colores¦颜色¦रंग¦الألوان¦Couleurs¦রং¦Warna
+Background¦Фон¦Fundo¦Fondo¦背景¦पृष्ठभूमि¦الخلفية¦Arrière-plan¦পটভূমি¦Latar belakang
+Panels¦Панели¦Painéis¦Paneles¦面板¦पैनल¦اللوحات¦Panneaux¦প্যানেল¦Panel
+Controls¦Элементы управления¦Controles¦Controles¦控件¦कंट्रोल¦عناصر التحكم¦Contrôles¦কন্ট্রোল¦Kontrol
+Outline¦Контур¦Contorno¦Contorno¦边框¦आउटलाइन¦الإطار¦Contour¦আউটলাইন¦Garis tepi
+Text¦Текст¦Texto¦Texto¦文字¦टेक्स्ट¦النص¦Texte¦লেখা¦Teks
+Dim text¦Тусклый текст¦Texto suave¦Texto tenue¦次要文字¦हल्का टेक्स्ट¦نص خافت¦Texte atténué¦হালকা লেখা¦Teks redup
+Reset colors¦Сбросить цвета¦Redefinir cores¦Restablecer colores¦重置颜色¦रंग रीसेट करें¦إعادة ضبط الألوان¦Réinitialiser les couleurs¦রং রিসেট করুন¦Atur ulang warna
+Font¦Шрифт¦Fonte¦Fuente¦字体¦फ़ॉन्ट¦الخط¦Police¦ফন্ট¦Font
+Corners¦Углы¦Cantos¦Esquinas¦圆角¦कोने¦الزوايا¦Coins¦কোণ¦Sudut
+Interface scale¦Масштаб интерфейса¦Escala da interface¦Escala de la interfaz¦界面缩放¦इंटरफ़ेस का आकार¦حجم الواجهة¦Taille de l'interface¦ইন্টারফেসের আকার¦Skala antarmuka
+Seasonal decorations¦Праздничные украшения¦Decorações sazonais¦Decoraciones de temporada¦节日装饰¦मौसमी सजावट¦زينة موسمية¦Décorations saisonnières¦মৌসুমি সাজসজ্জা¦Dekorasi musiman
+Menu¦Меню¦Menu¦Menú¦菜单¦मेनू¦القائمة¦Menu¦মেনু¦Menu
+Open / close menu¦Открыть / закрыть меню¦Abrir / fechar menu¦Abrir / cerrar menú¦打开/关闭菜单¦मेनू खोलें / बंद करें¦فتح / إغلاق القائمة¦Ouvrir / fermer le menu¦মেনু খুলুন / বন্ধ করুন¦Buka / tutup menu
+Hide everything¦Скрыть всё¦Ocultar tudo¦Ocultar todo¦隐藏全部¦सब छिपाएँ¦إخفاء الكل¦Tout masquer¦সব লুকান¦Sembunyikan semua
+Keybind list¦Список клавиш¦Lista de teclas¦Lista de teclas¦按键列表¦कीबाइंड सूची¦قائمة الاختصارات¦Liste des raccourcis¦কীবাইন্ড তালিকা¦Daftar tombol
+Show keybind list¦Показывать список клавиш¦Mostrar lista de teclas¦Mostrar lista de teclas¦显示按键列表¦कीबाइंड सूची दिखाएँ¦إظهار قائمة الاختصارات¦Afficher les raccourcis¦কীবাইন্ড তালিকা দেখান¦Tampilkan daftar tombol
+Reset panel position¦Сбросить положение панели¦Redefinir posição do painel¦Restablecer posición del panel¦重置面板位置¦पैनल की जगह रीसेट करें¦إعادة ضبط موضع اللوحة¦Réinitialiser la position¦প্যানেলের অবস্থান রিসেট¦Atur ulang posisi panel
+Profiles¦Профили¦Perfis¦Perfiles¦配置文件¦प्रोफ़ाइलें¦الملفات¦Profils¦প্রোফাইলসমূহ¦Profil
+Name¦Название¦Nome¦Nombre¦名称¦नाम¦الاسم¦Nom¦নাম¦Nama
+Profile¦Профиль¦Perfil¦Perfil¦配置文件¦प्रोफ़ाइल¦الملف¦Profil¦প্রোফাইল¦Profil
+New profile name¦Имя нового профиля¦Nome do novo perfil¦Nombre del nuevo perfil¦新配置名称¦नई प्रोफ़ाइल का नाम¦اسم الملف الجديد¦Nom du nouveau profil¦নতুন প্রোফাইলের নাম¦Nama profil baru
+Create profile¦Создать профиль¦Criar perfil¦Crear perfil¦创建配置¦प्रोफ़ाइल बनाएँ¦إنشاء ملف¦Créer un profil¦প্রোফাইল তৈরি করুন¦Buat profil
+Load profile¦Загрузить профиль¦Carregar perfil¦Cargar perfil¦加载配置¦प्रोफ़ाइल लोड करें¦تحميل الملف¦Charger le profil¦প্রোফাইল লোড করুন¦Muat profil
+Overwrite profile¦Перезаписать профиль¦Sobrescrever perfil¦Sobrescribir perfil¦覆盖配置¦प्रोफ़ाइल बदलें¦استبدال الملف¦Remplacer le profil¦প্রোফাইল ওভাররাইট করুন¦Timpa profil
+Delete profile¦Удалить профиль¦Excluir perfil¦Eliminar perfil¦删除配置¦प्रोफ़ाइल हटाएँ¦حذف الملف¦Supprimer le profil¦প্রোফাইল মুছুন¦Hapus profil
+Options¦Параметры¦Opções¦Opciones¦选项¦विकल्प¦الخيارات¦Options¦অপশন¦Opsi
+Autosave¦Автосохранение¦Salvamento automático¦Guardado automático¦自动保存¦ऑटो सेव¦حفظ تلقائي¦Sauvegarde auto¦অটো সেভ¦Simpan otomatis
+Refresh list¦Обновить список¦Atualizar lista¦Actualizar lista¦刷新列表¦सूची रिफ्रेश करें¦تحديث القائمة¦Actualiser la liste¦তালিকা রিফ্রেশ করুন¦Segarkan daftar
+Reset to defaults¦Сбросить всё¦Restaurar padrões¦Restablecer todo¦恢复默认¦डिफ़ॉल्ट पर रीसेट करें¦استعادة الافتراضي¦Réinitialiser tout¦ডিফল্টে রিসেট করুন¦Kembalikan ke bawaan
+Info¦Инфо¦Informações¦Información¦信息¦जानकारी¦معلومات¦Infos¦তথ্য¦Info
+Overview¦Обзор¦Visão geral¦Resumen¦概览¦अवलोकन¦نظرة عامة¦Aperçu¦সারসংক্ষেপ¦Ringkasan
+Game¦Игра¦Jogo¦Juego¦游戏¦गेम¦اللعبة¦Jeu¦গেম¦Game
+Server uptime¦Время работы сервера¦Tempo do servidor¦Tiempo del servidor¦服务器运行时间¦सर्वर का समय¦مدة عمل الخادم¦Durée du serveur¦সার্ভারের সময়¦Waktu aktif server
+Executor¦Исполнитель¦Executor¦Ejecutor¦执行器¦एक्ज़ीक्यूटर¦المنفذ¦Exécuteur¦এক্সিকিউটর¦Executor
+Menu key¦Клавиша меню¦Tecla do menu¦Tecla del menú¦菜单按键¦मेनू की¦مفتاح القائمة¦Touche du menu¦মেনু কী¦Tombol menu
+Update Log¦Список обновлений¦Registro de atualizações¦Registro de cambios¦更新日志¦अपडेट लॉग¦سجل التحديثات¦Journal des mises à jour¦আপডেট লগ¦Catatan pembaruan
+What's New¦Что нового¦Novidades¦Novedades¦新内容¦नया क्या है¦ما الجديد¦Nouveautés¦নতুন কী আছে¦Yang baru
+Click to see everything¦Нажмите, чтобы увидеть всё¦Clique para ver tudo¦Haz clic para verlo todo¦点击查看全部¦सब देखने के लिए क्लिक करें¦انقر لرؤية كل شيء¦Cliquez pour tout voir¦সব দেখতে ক্লিক করুন¦Klik untuk lihat semua
+Released¦Дата выхода¦Lançado em¦Publicado¦发布日期¦रिलीज़¦تاريخ الإصدار¦Publié le¦প্রকাশিত¦Dirilis
+New¦Новое¦Novo¦Nuevo¦新增¦नया¦جديد¦Nouveau¦নতুন¦Baru
+Improved¦Улучшено¦Melhorado¦Mejorado¦改进¦बेहतर¦محسّن¦Amélioré¦উন্নত¦Ditingkatkan
+Fixed¦Исправлено¦Corrigido¦Corregido¦修复¦ठीक किया गया¦تم إصلاحه¦Corrigé¦ঠিক করা হয়েছে¦Diperbaiki
+Removed¦Удалено¦Removido¦Eliminado¦移除¦हटाया गया¦تمت إزالته¦Supprimé¦সরানো হয়েছে¦Dihapus
+All¦Все¦Tudo¦Todo¦全部¦सभी¦الكل¦Tout¦সব¦Semua
+Changes¦Изменений¦Mudanças¦Cambios¦项更改¦बदलाव¦تغييرات¦Changements¦পরিবর্তন¦Perubahan
+Latest¦Последнее¦Mais recente¦Más reciente¦最新¦नवीनतम¦الأحدث¦Dernière¦সর্বশেষ¦Terbaru
+Update¦Обновление¦Atualização¦Actualización¦更新¦अपडेट¦تحديث¦Mise à jour¦আপডেট¦Pembaruan
+Back¦Назад¦Voltar¦Volver¦返回¦वापस¦رجوع¦Retour¦পিছনে¦Kembali
+Back to the menu¦Назад в меню¦Voltar ao menu¦Volver al menú¦返回菜单¦मेनू पर वापस¦العودة إلى القائمة¦Retour au menu¦মেনুতে ফিরুন¦Kembali ke menu
+Updates, support and new scripts are posted on the Discord.¦Обновления, поддержка и новые скрипты публикуются в Discord.¦Atualizações, suporte e novos scripts são publicados no Discord.¦Las actualizaciones, el soporte y los nuevos scripts se publican en Discord.¦更新、支持和新脚本都会发布在 Discord 上。¦अपडेट, सहायता और नई स्क्रिप्ट Discord पर मिलती हैं।¦تُنشر التحديثات والدعم والسكربتات الجديدة على Discord.¦Les mises à jour, l'aide et les nouveaux scripts sont publiés sur Discord.¦আপডেট, সহায়তা ও নতুন স্ক্রিপ্ট Discord-এ দেওয়া হয়।¦Pembaruan, bantuan, dan skrip baru dibagikan di Discord.
+Copy Discord invite¦Скопировать приглашение Discord¦Copiar convite do Discord¦Copiar invitación de Discord¦复制 Discord 邀请¦Discord आमंत्रण कॉपी करें¦نسخ دعوة Discord¦Copier l'invitation Discord¦Discord আমন্ত্রণ কপি করুন¦Salin undangan Discord
+Copy YouTube link¦Скопировать ссылку YouTube¦Copiar link do YouTube¦Copiar enlace de YouTube¦复制 YouTube 链接¦YouTube लिंक कॉपी करें¦نسخ رابط YouTube¦Copier le lien YouTube¦YouTube লিংক কপি করুন¦Salin tautan YouTube
+Copied to clipboard¦Скопировано¦Copiado¦Copiado¦已复制¦कॉपी हो गया¦تم النسخ¦Copié¦কপি হয়েছে¦Disalin
+No results¦Ничего не найдено¦Nenhum resultado¦Sin resultados¦无结果¦कोई नतीजा नहीं¦لا توجد نتائج¦Aucun résultat¦কোনো ফলাফল নেই¦Tidak ada hasil
+Enabled¦Включено¦Ativado¦Activado¦已启用¦चालू¦مفعّل¦Activé¦চালু¦Aktif
+Disabled¦Выключено¦Desativado¦Desactivado¦已禁用¦बंद¦معطّل¦Désactivé¦বন্ধ¦Nonaktif
+]==])
 
 return Library
