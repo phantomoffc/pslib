@@ -5193,7 +5193,7 @@ function Library:CreateWindow(options)
 	local function GoToResult(entry, inst)
 		if entry.Activate then entry.Activate() end
 		task.delay(0.05, function()
-			if not inst oar not inst.Parent then return end
+			if not inst or not inst.Parent then return end
 			local page = entry.Page
 			if page then
 				RunService.RenderStepped:Wait()
