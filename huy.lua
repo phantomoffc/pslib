@@ -2355,6 +2355,7 @@ local function CreateDropdownElement(text, flag, options, default, tooltipText, 
 		else
 			selected = val
 		end
+		Library.Flags[flag] = selected
 		UpdateVisuals()
 		Library.Unsaved = true
 		callback(selected)
