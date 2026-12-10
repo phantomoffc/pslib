@@ -1381,12 +1381,7 @@ function Library:SaveConfig(name)
 	return (pcall(function() writefile(Config.ConfigFolder .. "/" .. name .. ".json", json) end))
 end
 
-function Library:LoadConfig(name)
-	if not name or name == "" then return false end
-	local path = Config.ConfigFolder .. "/" .. name .. ".json"
-	if not isfile(path) then return false end
-	local ok, data = pcall(HttpService.JSONDecode, HttpService, readfile(path))
-	if not ok or type(data) ~= "table" then return false end
+local function ApplyConfigData(data)
 	for flag, raw in pairs(data) do
 		local signal = Library.Signals[flag]
 		if not IgnoredFlags[flag] and signal then
@@ -1398,6 +1393,89 @@ function Library:LoadConfig(name)
 			end
 		end
 	end
+end
+
+function Library:LoadConfig(name)
+	if not name or name == "" then return false end
+	local path = Config.ConfigFolder .. "/" .. name .. ".json"
+	if not isfile(path) then return false end
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, readfile(path))
+	if not ok or type(data) ~= "table" then return false end
+	ApplyConfigData(data)
+	return true
+end
+
+Library.PresetRepo = "phantomoffc/pslib"
+Library.PresetBranch = "main"
+
+local function PresetKey()
+	local folder = string.gsub(Config.ConfigFolder, "\\", "/")
+	return string.match(folder, "([^/]+)$") or folder
+end
+
+local function UrlPart(s)
+	return (string.gsub(s, "[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end))
+end
+
+local function PresetsHidden()
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(Config.ConfigFolder .. "/_presets.json")) end)
+	return ok and type(data) == "table" and data.Hidden == true
+end
+
+local function SetPresetsHidden(state)
+	pcall(function() writefile(Config.ConfigFolder .. "/_presets.json", HttpService:JSONEncode({Hidden = state == true})) end)
+end
+
+function Library:GetPresets()
+	local base = "configs/" .. UrlPart(PresetKey())
+	local out = {}
+	local list
+	local ok, body = pcall(function()
+		return game:HttpGet("https://api.github.com/repos/" .. Library.PresetRepo .. "/contents/" .. base .. "?ref=" .. Library.PresetBranch)
+	end)
+	if ok and type(body) == "string" then
+		local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+		if okJ and type(data) == "table" and data[1] ~= nil then list = data end
+	end
+	if list then
+		for _, f in ipairs(list) do
+			if type(f) == "table" and f.type == "file" and type(f.name) == "string" and type(f.download_url) == "string"
+				and string.lower(string.sub(f.name, -5)) == ".json" and string.sub(f.name, 1, 1) ~= "_" and string.lower(f.name) ~= "index.json" then
+				table.insert(out, {Name = string.sub(f.name, 1, -6), Url = f.download_url})
+			end
+		end
+	else
+		local raw = "https://raw.githubusercontent.com/" .. Library.PresetRepo .. "/" .. Library.PresetBranch .. "/" .. base .. "/"
+		local okI, idx = pcall(function() return game:HttpGet(raw .. "index.json") end)
+		local okJ, names = pcall(HttpService.JSONDecode, HttpService, okI and idx or "")
+		if okJ and type(names) == "table" then
+			for _, n in ipairs(names) do
+				if type(n) == "string" and n ~= "" then table.insert(out, {Name = n, Url = raw .. UrlPart(n) .. ".json"}) end
+			end
+		end
+	end
+	table.sort(out, function(a, b) return string.lower(a.Name) < string.lower(b.Name) end)
+	return out
+end
+
+function Library:LoadPreset(preset)
+	if type(preset) ~= "table" or type(preset.Url) ~= "string" then return false end
+	local ok, body = pcall(function() return game:HttpGet(preset.Url) end)
+	if not ok or type(body) ~= "string" then return false end
+	local okJ, data = pcall(HttpService.JSONDecode, HttpService, body)
+	if not okJ or type(data) ~= "table" then return false end
+	for flag, raw in pairs(data) do
+		local lower = string.lower(tostring(flag))
+		if lower:find("webhook") or lower:find("ping") or (type(raw) == "string" and raw:lower():find("http", 1, true)) then
+			data[flag] = nil
+		end
+	end
+	ApplyConfigData(data)
+	Library.Unsaved = true
+	pcall(function()
+		local path = Config.ConfigFolder .. "/" .. tostring(preset.Name) .. ".json"
+		if not isfile(path) then writefile(path, HttpService:JSONEncode(data)) end
+	end)
 	return true
 end
 
@@ -4313,6 +4391,89 @@ function Library:CreateWindow(options)
 	Library._MainWindow = Window
 	Library._SettingsWindow = Window
 
+	local PresetPanel
+	local function ClosePresets()
+		local p = PresetPanel
+		PresetPanel = nil
+		if p then
+			Tween(p, {GroupTransparency = 1}, 0.2).Completed:Connect(function() p:Destroy() end)
+		end
+	end
+	local function BuildPresetPanel(list)
+		if PresetPanel then PresetPanel:Destroy() PresetPanel = nil end
+		local W = 230
+		local rows = math.min(#list, 6)
+		local listH = rows * 34
+		local H = 58 + listH + 36
+		local Panel = New("CanvasGroup", {Name = "PremadeConfigs", Size = UDim2.fromOffset(W, H), Position = UDim2.new(1, 12, 0, 0), GroupTransparency = 1, Theme = {BackgroundColor3 = "Background"}, Parent = Holder})
+		PresetPanel = Panel
+		Corner(Panel, 4)
+		Stroke(Panel, "Stroke", 0)
+		New("TextLabel", {Text = "Premade Configs", Font = Config.FontBold, TextSize = 15, Size = UDim2.new(1, -50, 0, 18), Position = UDim2.fromOffset(14, 12), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Panel})
+		New("TextLabel", {Text = "Made by the team, click one to load it", TextSize = 12, Size = UDim2.new(1, -28, 0, 14), Position = UDim2.fromOffset(14, 32), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "TextDark"}, Parent = Panel})
+		local Close = New("TextButton", {Text = "\u{00D7}", TextSize = 18, Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -10, 0, 10), AnchorPoint = Vector2.new(1, 0), Theme = {TextColor3 = "TextDark"}, Parent = Panel})
+		Track(Close.MouseButton1Click, ClosePresets)
+		New("Frame", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 52), Theme = {BackgroundColor3 = "Stroke"}, Parent = Panel})
+		local Scroll = New("ScrollingFrame", {Size = UDim2.new(1, 0, 0, listH + 4), Position = UDim2.fromOffset(0, 56), Parent = Panel})
+		Padding(Scroll, 2, 10, 2, 10)
+		ListLayout(Scroll, 4)
+		for i, preset in ipairs(list) do
+			local Row = New("TextButton", {Size = UDim2.new(1, 0, 0, 30), LayoutOrder = i, Theme = {BackgroundColor3 = "Container"}, Parent = Scroll})
+			Corner(Row, 4)
+			New("TextLabel", {Text = preset.Name, TextSize = 13, Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(10, 0), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Row})
+			local State = New("TextLabel", {Text = "Load", TextSize = 12, Size = UDim2.new(0, 56, 1, 0), Position = UDim2.new(1, -10, 0, 0), AnchorPoint = Vector2.new(1, 0), TextXAlignment = Enum.TextXAlignment.Right, Theme = {TextColor3 = "TextDark"}, Parent = Row})
+			Track(Row.MouseEnter, function() Tween(Row, {BackgroundColor3 = Theme.Section}, 0.15) end)
+			Track(Row.MouseLeave, function() Tween(Row, {BackgroundColor3 = Theme.Container}, 0.2) end)
+			local busy = false
+			Track(Row.MouseButton1Click, function()
+				if busy then return end
+				busy = true
+				State.Text = "Loading"
+				task.spawn(function()
+					local ok = Library:LoadPreset(preset)
+					State.Text = ok and "Loaded" or "Failed"
+					Library:Notify("Configs", ok and ("Loaded " .. preset.Name) or ("Could not load " .. preset.Name), 3, ok and "Success" or "Error")
+					task.wait(2)
+					if State.Parent then State.Text = "Load" end
+					busy = false
+				end)
+			end)
+		end
+		local Hide = New("TextButton", {Text = "Don't show again", TextSize = 12, Size = UDim2.new(1, -28, 0, 20), Position = UDim2.new(0, 14, 1, -28), TextXAlignment = Enum.TextXAlignment.Left, Theme = {TextColor3 = "TextMuted"}, Parent = Panel})
+		Track(Hide.MouseButton1Click, function()
+			SetPresetsHidden(true)
+			ClosePresets()
+			Library:Notify("Configs", "You can still open them from the Configs tab", 4)
+		end)
+		task.defer(function()
+			if not Panel.Parent then return end
+			local sc = UIScaleValue()
+			local vp = workspace.CurrentCamera.ViewportSize
+			local pos, size = Holder.AbsolutePosition, Holder.AbsoluteSize
+			local need = (W + 12) * sc
+			if pos.X + size.X + need > vp.X then
+				if pos.X - need >= 0 then
+					Panel.Position = UDim2.new(0, -(W + 12), 0, 0)
+				else
+					Panel.Position = UDim2.new(1, -(W + 12), 0, 64)
+				end
+			end
+			Tween(Panel, {GroupTransparency = 0}, 0.3)
+		end)
+	end
+	function Library:ShowPresets(force)
+		task.spawn(function()
+			if force then SetPresetsHidden(false) end
+			local list = Library:GetPresets()
+			if Library.Unloaded then return end
+			if #list == 0 then
+				if force then Library:Notify("Configs", "No premade configs for this game yet", 3, "Warning") end
+				return
+			end
+			BuildPresetPanel(list)
+		end)
+	end
+
 	local Topbar = New("Frame", {Theme = {
 		BackgroundColor3 = "Topbar",
 		Size = function() return ML() and UDim2.new(1, -(SIDE + 1), 0, TopH()) or UDim2.new(1, 0, 0, TopH()) end,
@@ -5317,6 +5478,9 @@ function Library:CreateWindow(options)
 			RefreshList()
 			Library:Notify("Configs", "Profile list refreshed", 2, "Success")
 		end)
+		Opts:Button("Premade configs", "Show the configs made by the team", function()
+			Library:ShowPresets(true)
+		end)
 		Opts:Button("Reset to defaults", "Put every feature back to its default value", function()
 			for flag, val in pairs(Library.Defaults) do
 				if not IgnoredFlags[flag] then
@@ -5428,6 +5592,7 @@ function Library:CreateWindow(options)
 		end
 		if Library.Unloaded then return end
 		Library:LoadConfig("_autosave")
+		if not PresetsHidden() then Library:ShowPresets(false) end
 	end)
 
 	task.defer(function() ShowWindow(true) end)
