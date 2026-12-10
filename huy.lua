@@ -1405,7 +1405,7 @@ function Library:LoadConfig(name)
 	return true
 end
 
-Library.PresetRepo = "phantomoffc/pslib"
+Library.PresetRepo = "re1dsgamers-sys/Phantom"
 Library.PresetBranch = "main"
 
 local function PresetKey()
@@ -1439,9 +1439,13 @@ function Library:GetPresets()
 	end
 	if list then
 		for _, f in ipairs(list) do
-			if type(f) == "table" and f.type == "file" and type(f.name) == "string" and type(f.download_url) == "string"
-				and string.lower(string.sub(f.name, -5)) == ".json" and string.sub(f.name, 1, 1) ~= "_" and string.lower(f.name) ~= "index.json" then
-				table.insert(out, {Name = string.sub(f.name, 1, -6), Url = f.download_url})
+			if type(f) == "table" and f.type == "file" and type(f.name) == "string" and type(f.download_url) == "string" and (tonumber(f.size) or 0) > 10 then
+				local lower = string.lower(f.name)
+				local isJson = string.sub(lower, -5) == ".json"
+				local noExt = string.find(f.name, ".", 1, true) == nil
+				if (isJson or noExt) and string.sub(f.name, 1, 1) ~= "_" and lower ~= "index.json" then
+					table.insert(out, {Name = isJson and string.sub(f.name, 1, -6) or f.name, Url = f.download_url})
+				end
 			end
 		end
 	else
@@ -1466,7 +1470,7 @@ function Library:LoadPreset(preset)
 	if not okJ or type(data) ~= "table" then return false end
 	for flag, raw in pairs(data) do
 		local lower = string.lower(tostring(flag))
-		if lower:find("webhook") or lower:find("ping") or (type(raw) == "string" and raw:lower():find("http", 1, true)) then
+		if type(raw) == "string" and (lower:find("webhook") or lower:find("ping") or raw:lower():find("http", 1, true)) then
 			data[flag] = nil
 		end
 	end
