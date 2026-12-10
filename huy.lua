@@ -4399,56 +4399,41 @@ function Library:CreateWindow(options)
 	local function ClosePresets()
 		local p = PresetPanel
 		PresetPanel = nil
-		if p then
-			Tween(p, {GroupTransparency = 1}, 0.2).Completed:Connect(function() p:Destroy() end)
-		end
+		if p then p:Destroy() end
 	end
 	local function BuildPresetPanel(list)
-		if PresetPanel then PresetPanel:Destroy() PresetPanel = nil end
-		local W = 230
-		local rows = math.min(#list, 6)
-		local listH = rows * 34
-		local H = 58 + listH + 36
-		local Panel = New("CanvasGroup", {Name = "PremadeConfigs", Size = UDim2.fromOffset(W, H), Position = UDim2.new(1, 12, 0, 0), GroupTransparency = 1, Theme = {BackgroundColor3 = "Background"}, Parent = Holder})
-		PresetPanel = Panel
+		ClosePresets()
+		local W = 250
+		local Panel = New("Frame", {Name = "PremadeConfigs", Size = UDim2.fromOffset(W, 0), AutomaticSize = Enum.AutomaticSize.Y, Position = UDim2.new(1, 12, 0, 0), Active = true, Theme = {
+			BackgroundColor3 = function() return Color3.new(1, 1, 1) end,
+			BackgroundTransparency = function() return Style.WindowT or 0 end,
+		}, Parent = Holder})
+		New("UIGradient", {Rotation = 90, Theme = {Color = function() return ColorSequence.new(Theme.BgTop, Theme.BgBottom) end}, Parent = Panel})
 		Corner(Panel, 4)
 		Stroke(Panel, "Stroke", 0)
-		New("TextLabel", {Text = "Premade Configs", Font = Config.FontBold, TextSize = 15, Size = UDim2.new(1, -50, 0, 18), Position = UDim2.fromOffset(14, 12), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Panel})
-		New("TextLabel", {Text = "Made by the team, click one to load it", TextSize = 12, Size = UDim2.new(1, -28, 0, 14), Position = UDim2.fromOffset(14, 32), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Theme = {TextColor3 = "TextDark"}, Parent = Panel})
-		local Close = New("TextButton", {Text = "\u{00D7}", TextSize = 18, Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -10, 0, 10), AnchorPoint = Vector2.new(1, 0), Theme = {TextColor3 = "TextDark"}, Parent = Panel})
-		Track(Close.MouseButton1Click, ClosePresets)
-		New("Frame", {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 52), Theme = {BackgroundColor3 = "Stroke"}, Parent = Panel})
-		local Scroll = New("ScrollingFrame", {Size = UDim2.new(1, 0, 0, listH + 4), Position = UDim2.fromOffset(0, 56), Parent = Panel})
-		Padding(Scroll, 2, 10, 2, 10)
-		ListLayout(Scroll, 4)
-		for i, preset in ipairs(list) do
-			local Row = New("TextButton", {Size = UDim2.new(1, 0, 0, 30), LayoutOrder = i, Theme = {BackgroundColor3 = "Container"}, Parent = Scroll})
-			Corner(Row, 4)
-			New("TextLabel", {Text = preset.Name, TextSize = 13, Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(10, 0), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = Row})
-			local State = New("TextLabel", {Text = "Load", TextSize = 12, Size = UDim2.new(0, 56, 1, 0), Position = UDim2.new(1, -10, 0, 0), AnchorPoint = Vector2.new(1, 0), TextXAlignment = Enum.TextXAlignment.Right, Theme = {TextColor3 = "TextDark"}, Parent = Row})
-			Track(Row.MouseEnter, function() Tween(Row, {BackgroundColor3 = Theme.Section}, 0.15) end)
-			Track(Row.MouseLeave, function() Tween(Row, {BackgroundColor3 = Theme.Container}, 0.2) end)
+		Padding(Panel, 8, 8, 8, 8)
+		PresetPanel = Panel
+		local _, Content = CreateSectionFrame("Premade Configs", Panel, 1)
+		local Section = AttachElements({}, Content, {SectionName = "Premade Configs", Bindable = false})
+		Section:Label("Made by the team. Click one to load it.")
+		for _, preset in ipairs(list) do
 			local busy = false
-			Track(Row.MouseButton1Click, function()
+			Section:Button(preset.Name, "Loads this config", function()
 				if busy then return end
 				busy = true
-				State.Text = "Loading"
 				task.spawn(function()
 					local ok = Library:LoadPreset(preset)
-					State.Text = ok and "Loaded" or "Failed"
 					Library:Notify("Configs", ok and ("Loaded " .. preset.Name) or ("Could not load " .. preset.Name), 3, ok and "Success" or "Error")
-					task.wait(2)
-					if State.Parent then State.Text = "Load" end
 					busy = false
 				end)
 			end)
 		end
-		local Hide = New("TextButton", {Text = "Don't show again", TextSize = 12, Size = UDim2.new(1, -28, 0, 20), Position = UDim2.new(0, 14, 1, -28), TextXAlignment = Enum.TextXAlignment.Left, Theme = {TextColor3 = "TextMuted"}, Parent = Panel})
-		Track(Hide.MouseButton1Click, function()
+		Section:Button("Don't show again", "Hides this list. You can open it again from the Configs tab", function()
 			SetPresetsHidden(true)
 			ClosePresets()
 			Library:Notify("Configs", "You can still open them from the Configs tab", 4)
 		end)
+		Section:Button("Close", nil, ClosePresets)
 		task.defer(function()
 			if not Panel.Parent then return end
 			local sc = UIScaleValue()
@@ -4462,7 +4447,6 @@ function Library:CreateWindow(options)
 					Panel.Position = UDim2.new(1, -(W + 12), 0, 64)
 				end
 			end
-			Tween(Panel, {GroupTransparency = 0}, 0.3)
 		end)
 	end
 	function Library:ShowPresets(force)
