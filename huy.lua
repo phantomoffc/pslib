@@ -2164,6 +2164,80 @@ local function SetItemSelected(b, sel)
 	Tween(b, {TextColor3 = sel and Theme.Accent or Theme.TextDark}, 0.15)
 end
 
+local Favorites = {}
+
+local function FavoriteFile()
+	return Config.ConfigFolder .. "/_favorites.json"
+end
+
+local function FavoriteData()
+	if not Favorites.Data then
+		local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FavoriteFile())) end)
+		Favorites.Data = ok and type(data) == "table" and data or {}
+	end
+	return Favorites.Data
+end
+
+local function FavoriteKey(tab, weapon)
+	return tostring(tab or "") .. "/" .. tostring(weapon or "")
+end
+
+local function GetFavorites(tab, weapon)
+	local list = FavoriteData()[FavoriteKey(tab, weapon)]
+	return type(list) == "table" and list or {}
+end
+
+local function IsFavorite(tab, weapon, name)
+	for _, n in ipairs(GetFavorites(tab, weapon)) do
+		if n == name then return true end
+	end
+	return false
+end
+
+local function SetFavorite(tab, weapon, name, state)
+	local data = FavoriteData()
+	local list = {}
+	for _, n in ipairs(GetFavorites(tab, weapon)) do
+		if n ~= name then list[#list + 1] = n end
+	end
+	if state then list[#list + 1] = name end
+	data[FavoriteKey(tab, weapon)] = #list > 0 and list or nil
+	pcall(function()
+		EnsureFolder(Config.ConfigFolder)
+		writefile(FavoriteFile(), HttpService:JSONEncode(data))
+	end)
+end
+
+local function SortByFavorites(buttons, names, tab, weapon)
+	local set = {}
+	for _, n in ipairs(GetFavorites(tab, weapon)) do set[n] = true end
+	for i, n in ipairs(names) do
+		local b = buttons[n]
+		if b then b.LayoutOrder = (set[n] and 0 or 100000) + i end
+	end
+end
+
+local function AddFavoriteStar(btn, tab, weapon, name, onChanged)
+	local pad = btn:FindFirstChildOfClass("UIPadding")
+	if pad then pad.PaddingRight = UDim.new(0, 26) end
+	local fav, hovered = IsFavorite(tab, weapon, name), false
+	local Star = New("ImageButton", {Size = UDim2.fromOffset(14, 14), Position = UDim2.new(1, 20, 0.5, 0), AnchorPoint = Vector2.new(1, 0.5), BackgroundTransparency = 1, Parent = btn})
+	ApplyIcon(Star, "star")
+	local function Paint(t)
+		Tween(Star, {ImageColor3 = fav and Theme.Warning or Theme.TextMuted, ImageTransparency = fav and 0 or (hovered and 0.1 or 0.55)}, t or 0.15)
+	end
+	Track(btn.MouseEnter, function() hovered = true Paint() end)
+	Track(btn.MouseLeave, function() hovered = false Paint() end)
+	Track(Star.MouseButton1Click, function()
+		fav = not fav
+		SetFavorite(tab, weapon, name, fav)
+		Paint()
+		if onChanged then onChanged(fav) end
+	end)
+	Paint(0)
+	return Star
+end
+
 local function ActionButton(parent, text, primary, props)
 	props = props or {}
 	props.Text = text
@@ -3749,9 +3823,13 @@ local function AttachElements(Section, Content, ctx)
 					if ch:IsA("TextButton") then ch:Destroy() end
 				end
 				iButtons = {}
-				for si, iName in ipairs(pGetItems(wName)) do
+				local names = pGetItems(wName) or {}
+				local buttons = iButtons
+				local function resort() SortByFavorites(buttons, names, pTabName, nil) end
+				for si, iName in ipairs(names) do
 					local ib = MakeListItem(IScroll, iName, si, 26)
 					iButtons[iName] = ib
+					AddFavoriteStar(ib, pTabName, nil, iName, resort)
 					Track(ib.MouseButton1Click, function()
 						pSelItem = iName
 						for n, b in pairs(iButtons) do SetItemSelected(b, n == iName) end
@@ -3759,7 +3837,9 @@ local function AttachElements(Section, Content, ctx)
 						if pOnSelect then pcall(pOnSelect, pSelWeapon, iName) end
 					end)
 				end
+				resort()
 				FilterButtons(iButtons, pItemQuery)
+				if pSelItem and iButtons[pSelItem] then SetItemSelected(iButtons[pSelItem], true) end
 			end
 			local function pBuildWeapons()
 				if not WScroll then return end
@@ -3925,15 +4005,20 @@ local function AttachElements(Section, Content, ctx)
 						if ch:IsA("TextButton") then ch:Destroy() end
 					end
 					skinButtons = {}
-					for si, sName in ipairs(getSkins(wName)) do
+					local names = getSkins(wName) or {}
+					local buttons = skinButtons
+					local function resort() SortByFavorites(buttons, names, "Skins", wName) end
+					for si, sName in ipairs(names) do
 						local sbtn = MakeListItem(SkinScroll, sName, si, 26)
 						skinButtons[sName] = sbtn
+						AddFavoriteStar(sbtn, "Skins", wName, sName, resort)
 						Track(sbtn.MouseButton1Click, function()
 							selectedSkin = sName
 							HighlightSkin(sName)
 							ShowPreview(sName)
 						end)
 					end
+					resort()
 					FilterButtons(skinButtons, skinQuery)
 					ClearPreview()
 					SkinNameLabel.Text = "Select a skin"
@@ -3984,6 +4069,16 @@ local function AttachElements(Section, Content, ctx)
 		function BrowserObj:Refresh(tabName)
 			local pg = cosmeticPages[tabName]
 			if pg and pg.Refresh then pg.Refresh() end
+		end
+		function BrowserObj:GetFavorites(tabName, weaponName)
+			local copy = {}
+			local weapon = (tabName or "Skins") == "Skins" and weaponName or nil
+			for i, n in ipairs(GetFavorites(tabName or "Skins", weapon)) do copy[i] = n end
+			return copy
+		end
+		function BrowserObj:IsFavorite(tabName, name, weaponName)
+			local weapon = (tabName or "Skins") == "Skins" and weaponName or nil
+			return IsFavorite(tabName or "Skins", weapon, name)
 		end
 		return BrowserObj
 	end
