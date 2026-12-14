@@ -3719,7 +3719,10 @@ local function AttachElements(Section, Content, ctx)
 			local pGetImage = tabCfg.getImage
 			local pOnSelect = tabCfg.onSelect
 			local pNoPreview = tabCfg.noPreview and true or false
+			local pHasAll = tabCfg.allWeaponsToggle and true or false
+			local pAllFlag = "SkinBrowserAll_" .. tostring(pTabName)
 			local pSelWeapon, pSelItem, pInverted = nil, nil, false
+			local pAll = pHasAll and Library.Flags[pAllFlag] == true
 
 			local PageF = New("Frame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = ContentArea})
 			local LPan = Panel(PageF, UDim2.new(0.36, -4, 1, 0), UDim2.new())
@@ -3732,7 +3735,8 @@ local function AttachElements(Section, Content, ctx)
 				WScroll = ListScroll(LPan, 3, 128)
 			end
 			PanelHeader(LPan, pItemHeader, 4)
-			local IScroll = ListScroll(LPan, 6, pNoWeapons and 278 or (pHasInverted and 96 or 118))
+			local pExtraH = (pHasInverted and 31 or 0) + (pHasAll and 31 or 0)
+			local IScroll = ListScroll(LPan, 6, pNoWeapons and 278 or math.max(118 - math.floor(pExtraH * 0.7), 60))
 
 			if pHasInverted then
 				local tf = New("TextButton", {Size = UDim2.new(1, 0, 0, 26), Text = "Inverted: OFF", TextSize = 13, LayoutOrder = 7, Theme = {BackgroundColor3 = "Container"}, Parent = LPan})
@@ -3743,6 +3747,29 @@ local function AttachElements(Section, Content, ctx)
 					tf.Text = "Inverted: " .. (pInverted and "ON" or "OFF")
 					Tween(tf, {BackgroundColor3 = pInverted and Theme.AccentSoft or Theme.Container}, 0.2)
 				end)
+			end
+
+			if pHasAll then
+				local ab = New("TextButton", {Size = UDim2.new(1, 0, 0, 26), Text = "", TextSize = 13, LayoutOrder = 8, Theme = {BackgroundColor3 = "Container"}, Parent = LPan})
+				Corner(ab, 3)
+				Stroke(ab, "Stroke", 1)
+				ApplyTooltip(ab, "When on, equipping puts it on every weapon at once")
+				local function paint(t)
+					ab.Text = "All Weapons: " .. (pAll and "ON" or "OFF")
+					Tween(ab, {BackgroundColor3 = pAll and Theme.AccentSoft or Theme.Container}, t or 0.2)
+				end
+				local function setAll(v)
+					pAll = v == true
+					Library.Flags[pAllFlag] = pAll
+					paint()
+				end
+				Library.Flags[pAllFlag] = pAll
+				Library.Signals[pAllFlag] = setAll
+				Track(ab.MouseButton1Click, function()
+					setAll(not pAll)
+					Library.Unsaved = true
+				end)
+				paint(0)
 			end
 
 
@@ -3867,7 +3894,7 @@ local function AttachElements(Section, Content, ctx)
 			local function pDoEquip()
 				EqB.Text = "EQUIPPED"
 				EqR.Text = "EQUIPPED"
-				task.spawn(function() pcall(pOnEquip, pSelWeapon, pSelItem, pInverted) end)
+				task.spawn(function() pcall(pOnEquip, pSelWeapon, pSelItem, pInverted, pAll) end)
 				task.delay(1.5, function()
 					pcall(function()
 						EqB.Text = pEquipText
@@ -3885,7 +3912,7 @@ local function AttachElements(Section, Content, ctx)
 			return {
 				Frame = PageF,
 				ApplyHeight = function(contentH)
-					local invH = pHasInverted and 31 or 0
+					local invH = pExtraH
 					if pNoWeapons then
 						IScroll.Size = UDim2.new(1, 0, 0, math.max(contentH - (16 + 26 + 40 + invH), 120))
 					else
