@@ -3735,13 +3735,27 @@ local function AttachElements(Section, Content, ctx)
 				WScroll = ListScroll(LPan, 3, 128)
 			end
 			PanelHeader(LPan, pItemHeader, 4)
-			local pExtraH = (pHasInverted and 31 or 0) + (pHasAll and 31 or 0)
+			local pExtraH = (pHasInverted or pHasAll) and 31 or 0
 			local IScroll = ListScroll(LPan, 6, pNoWeapons and 278 or math.max(118 - math.floor(pExtraH * 0.7), 60))
 
+			local ToggleRow
+			if pHasInverted or pHasAll then
+				ToggleRow = New("Frame", {Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, LayoutOrder = 7, Parent = LPan})
+				ListLayout(ToggleRow, 4, true)
+			end
+			local toggleW = (pHasInverted and pHasAll) and UDim2.new(0.5, -2, 1, 0) or UDim2.new(1, 0, 1, 0)
+			local function RowToggle(order)
+				local b = New("TextButton", {Size = toggleW, Text = "", TextScaled = true, LayoutOrder = order, Theme = {BackgroundColor3 = "Container"}, Parent = ToggleRow})
+				Corner(b, 3)
+				Stroke(b, "Stroke", 1)
+				Padding(b, 0, 6, 0, 6)
+				New("UITextSizeConstraint", {MaxTextSize = 13, MinTextSize = 8, Parent = b})
+				return b
+			end
+
 			if pHasInverted then
-				local tf = New("TextButton", {Size = UDim2.new(1, 0, 0, 26), Text = "Inverted: OFF", TextSize = 13, LayoutOrder = 7, Theme = {BackgroundColor3 = "Container"}, Parent = LPan})
-				Corner(tf, 3)
-				Stroke(tf, "Stroke", 1)
+				local tf = RowToggle(1)
+				tf.Text = "Inverted: OFF"
 				Track(tf.MouseButton1Click, function()
 					pInverted = not pInverted
 					tf.Text = "Inverted: " .. (pInverted and "ON" or "OFF")
@@ -3750,9 +3764,7 @@ local function AttachElements(Section, Content, ctx)
 			end
 
 			if pHasAll then
-				local ab = New("TextButton", {Size = UDim2.new(1, 0, 0, 26), Text = "", TextSize = 13, LayoutOrder = 8, Theme = {BackgroundColor3 = "Container"}, Parent = LPan})
-				Corner(ab, 3)
-				Stroke(ab, "Stroke", 1)
+				local ab = RowToggle(2)
 				ApplyTooltip(ab, "When on, equipping puts it on every weapon at once")
 				local function paint(t)
 					ab.Text = "All Weapons: " .. (pAll and "ON" or "OFF")
@@ -3916,7 +3928,7 @@ local function AttachElements(Section, Content, ctx)
 					if pNoWeapons then
 						IScroll.Size = UDim2.new(1, 0, 0, math.max(contentH - (16 + 26 + 40 + invH), 120))
 					else
-						local space = math.max(contentH - (32 + 52 + 50 + invH), 160)
+						local space = math.max(contentH - (32 + 52 + 50 + invH), 120)
 						local wh = math.floor(space * 0.5)
 						WScroll.Size = UDim2.new(1, 0, 0, wh)
 						IScroll.Size = UDim2.new(1, 0, 0, space - wh)
