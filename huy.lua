@@ -1395,14 +1395,75 @@ local function ApplyConfigData(data)
 	end
 end
 
-function Library:LoadConfig(name)
-	if not name or name == "" then return false end
+local function ReadConfigData(name)
+	if not name or name == "" then return nil end
 	local path = Config.ConfigFolder .. "/" .. name .. ".json"
-	if not isfile(path) then return false end
+	local okFile, exists = pcall(isfile, path)
+	if not okFile or not exists then return nil end
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, readfile(path))
-	if not ok or type(data) ~= "table" then return false end
+	if not ok or type(data) ~= "table" then return nil end
+	return data
+end
+
+function Library:LoadConfig(name)
+	local data = ReadConfigData(name)
+	if not data then return false end
 	ApplyConfigData(data)
 	return true
+end
+
+local function AutoLoadPath()
+	return Config.ConfigFolder .. "/_autoload.txt"
+end
+
+function Library:GetAutoLoad()
+	local ok, name = pcall(function() return readfile(AutoLoadPath()) end)
+	if not ok or type(name) ~= "string" then return nil end
+	name = name:gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" or not ReadConfigData(name) then return nil end
+	return name
+end
+
+function Library:SetAutoLoad(name)
+	if Library.EnsureFolder then Library.EnsureFolder(Config.ConfigFolder) end
+	if name and name ~= "" then
+		return (pcall(writefile, AutoLoadPath(), name))
+	end
+	pcall(delfile, AutoLoadPath())
+	return true
+end
+
+function Library:LoadStartupConfig()
+	local merged = ReadConfigData("_autosave") or {}
+	local auto = Library:GetAutoLoad()
+	local autoData = auto and ReadConfigData(auto)
+	if autoData then
+		for k, v in pairs(autoData) do merged[k] = v end
+	end
+	ApplyConfigData(merged)
+	Library.PendingConfig = merged
+	local signals = Library.Signals
+	if getmetatable(signals) == nil then
+		setmetatable(signals, {
+			__newindex = function(t, flag, fn)
+				rawset(t, flag, fn)
+				local pending = Library.PendingConfig
+				if pending and type(fn) == "function" and pending[flag] ~= nil and not IgnoredFlags[flag] then
+					local value = DeserializeConfigValue(pending[flag])
+					local current = Library.Flags[flag]
+					if value ~= nil and (current == nil or typeof(current) == typeof(value)) then
+						Library.Flags[flag] = value
+						task.spawn(pcall, fn, value)
+					end
+				end
+			end,
+		})
+	end
+	task.delay(90, function()
+		if Library.PendingConfig == merged then Library.PendingConfig = nil end
+	end)
+	Library.ConfigReady = true
+	return auto
 end
 
 Library.PresetRepo = "re1dsgamers-sys/Phantom"
@@ -5398,7 +5459,7 @@ function Library:CreateWindow(options)
 		LangSec:Label("You can also use the globe at the top of the menu.")
 
 		local Session = General:Section("Session", "Right")
-		Session:Row("Profiles folder", Config.ConfigFolder)
+		Session:Row("Configs folder", Config.ConfigFolder)
 		Session:Divider()
 		Session:Label("Unloading removes the hub and everything it added to the game.")
 		local armed = false
@@ -5516,10 +5577,10 @@ function Library:CreateWindow(options)
 			ListSec:Label("Click a key box to bind it. Right click it to switch between Toggle, Hold and Always.")
 		end
 
-		local Profiles = Configs:Section("Profiles")
-		local NameInput = Profiles:TextBox("Name", "ConfigNameFlag", "New profile name", "Name for a new profile", function() end)
+		local Profiles = Configs:Section("Configs")
+		local NameInput = Profiles:TextBox("Name", "ConfigNameFlag", "New config name", "Name for a new config", function() end)
 		local list = Library:GetConfigs()
-		local Picker = Profiles:Dropdown("Profile", "ConfigSelectorFlag", list, list[1], "Saved profiles", function() end)
+		local Picker = Profiles:Dropdown("Config", "ConfigSelectorFlag", list, list[1], "Saved configs", function() end)
 		local function Selected()
 			local sel = Picker:GetSelected()
 			if type(sel) ~= "string" or sel == "" then return nil end
@@ -5531,14 +5592,14 @@ function Library:CreateWindow(options)
 			if not keep or not table.find(newList, keep) then keep = newList[1] end
 			Picker:Refresh(newList, keep)
 		end
-		Profiles:Button("Create profile", "Save the current settings as a new profile", function()
+		Profiles:Button("Create config", "Save the current settings as a new config", function()
 			local name = (NameInput.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 			if name == "" then
-				Library:Notify("Configs", "Type a profile name first", 3, "Warning")
+				Library:Notify("Configs", "Type a config name first", 3, "Warning")
 				return
 			end
 			if Library:ConfigExists(name) then
-				Library:Notify("Configs", "A profile named " .. name .. " already exists", 3, "Warning")
+				Library:Notify("Configs", "A config named " .. name .. " already exists", 3, "Warning")
 				return
 			end
 			if Library:SaveConfig(name) then
@@ -5546,21 +5607,21 @@ function Library:CreateWindow(options)
 				RefreshList(name)
 				Library:Notify("Configs", "Created " .. name, 3, "Success")
 			else
-				Library:Notify("Configs", "Could not create the profile (error)", 3, "Error")
+				Library:Notify("Configs", "Could not create the config (error)", 3, "Error")
 			end
 		end)
-		Profiles:Button("Load profile", "Apply the selected profile", function()
+		Profiles:Button("Load config", "Apply the selected config", function()
 			local name = Selected()
-			if not name then return Library:Notify("Configs", "No profile selected", 3, "Warning") end
+			if not name then return Library:Notify("Configs", "No config selected", 3, "Warning") end
 			if Library:LoadConfig(name) then
 				Library:Notify("Configs", "Loaded " .. name, 3, "Success")
 			else
 				Library:Notify("Configs", "Could not load " .. name .. " (error)", 3, "Error")
 			end
 		end)
-		Profiles:Button("Overwrite profile", "Save current settings into the selected profile", function()
+		Profiles:Button("Overwrite config", "Save current settings into the selected config", function()
 			local name = Selected()
-			if not name then return Library:Notify("Configs", "No profile selected", 3, "Warning") end
+			if not name then return Library:Notify("Configs", "No config selected", 3, "Warning") end
 			if Library:SaveConfig(name) then
 				Library:Notify("Configs", "Saved over " .. name, 3, "Success")
 			else
@@ -5569,22 +5630,22 @@ function Library:CreateWindow(options)
 		end)
 		local delArmed = false
 		local DeleteBtn
-		DeleteBtn = Profiles:Button("Delete profile", "Click twice to confirm", function()
+		DeleteBtn = Profiles:Button("Delete config", "Click twice to confirm", function()
 			local name = Selected()
-			if not name then return Library:Notify("Configs", "No profile selected", 3, "Warning") end
+			if not name then return Library:Notify("Configs", "No config selected", 3, "Warning") end
 			if not delArmed then
 				delArmed = true
 				DeleteBtn.Text = "Click again to delete " .. name
 				task.delay(3, function()
 					if delArmed and DeleteBtn.Parent then
 						delArmed = false
-						DeleteBtn.Text = "Delete profile"
+						DeleteBtn.Text = "Delete config"
 					end
 				end)
 				return
 			end
 			delArmed = false
-			DeleteBtn.Text = "Delete profile"
+			DeleteBtn.Text = "Delete config"
 			if Library:DeleteConfig(name) then
 				RefreshList()
 				Library:Notify("Configs", "Deleted " .. name, 3, "Success")
@@ -5592,13 +5653,28 @@ function Library:CreateWindow(options)
 		end)
 		ThemeBind(DeleteBtn, {TextColor3 = "Danger"})
 
+		local AutoRow = Profiles:Row("Auto load", Library:GetAutoLoad() or "None")
+		Profiles:Button("Auto load this config", "Loads the selected config every time the script starts", function()
+			local name = Selected()
+			if not name then return Library:Notify("Configs", "No config selected", 3, "Warning") end
+			if Library:SetAutoLoad(name) then
+				AutoRow:Set(name)
+				Library:Notify("Configs", name .. " now loads on start", 3, "Success")
+			end
+		end)
+		Profiles:Button("Stop auto load", "Start with your last settings again", function()
+			Library:SetAutoLoad(nil)
+			AutoRow:Set("None")
+			Library:Notify("Configs", "Auto load is off", 3, "Success")
+		end)
+
 		local Opts = Configs:Section("Options", "Right")
 		Opts:Toggle("Autosave", "AutosaveToggle", Library.AutoSaveEnabled, "Save your settings automatically every few seconds", function(state)
 			Library.AutoSaveEnabled = state
 		end)
-		Opts:Button("Refresh list", "Re-read the profile folder", function()
+		Opts:Button("Refresh list", "Re-read the configs folder", function()
 			RefreshList()
-			Library:Notify("Configs", "Profile list refreshed", 2, "Success")
+			Library:Notify("Configs", "Config list refreshed", 2, "Success")
 		end)
 		Opts:Button("Premade configs", "Show the configs made by the team", function()
 			Library:ShowPresets(true)
@@ -5612,7 +5688,7 @@ function Library:CreateWindow(options)
 			end
 			Library:Notify("Configs", "Everything is back to default", 3, "Success")
 		end)
-		Opts:Label("Profiles are saved in the " .. Config.ConfigFolder .. " folder.")
+		Opts:Label("Configs are saved in the " .. Config.ConfigFolder .. " folder.")
 	end
 
 	
@@ -5678,7 +5754,7 @@ function Library:CreateWindow(options)
 
 	local saveTimer, ifaceTimer = 0, 0
 	Track(RunService.Heartbeat, function(dt)
-		if Library.AutoSaveEnabled and Library.Unsaved then
+		if Library.AutoSaveEnabled and Library.Unsaved and Library.ConfigReady then
 			saveTimer += dt
 			if saveTimer >= 3 then
 				saveTimer = 0
@@ -5713,7 +5789,10 @@ function Library:CreateWindow(options)
 			end
 		end
 		if Library.Unloaded then return end
-		Library:LoadConfig("_autosave")
+		local auto = Library:LoadStartupConfig()
+		if auto then
+			Library:Notify("Configs", "Auto loaded " .. auto, 3, "Success")
+		end
 		if not PresetsHidden() then Library:ShowPresets(false) end
 	end)
 
@@ -5775,7 +5854,7 @@ Bottom left¦Внизу слева¦Inferior esquerdo¦Abajo a la izquierda¦左
 Top left¦Вверху слева¦Superior esquerdo¦Arriba a la izquierda¦左上¦ऊपर बाएँ¦أعلى اليسار¦En haut à gauche¦উপরে বামে¦Kiri atas
 Send a test notification¦Отправить тестовое уведомление¦Enviar notificação de teste¦Enviar notificación de prueba¦发送测试通知¦टेस्ट सूचना भेजें¦إرسال إشعار تجريبي¦Envoyer une notification test¦পরীক্ষামূলক নোটিফিকেশন পাঠান¦Kirim notifikasi uji
 Session¦Сессия¦Sessão¦Sesión¦会话¦सत्र¦الجلسة¦Session¦সেশন¦Sesi
-Profiles folder¦Папка профилей¦Pasta de perfis¦Carpeta de perfiles¦配置文件夹¦प्रोफ़ाइल फ़ोल्डर¦مجلد الملفات¦Dossier des profils¦প্রোফাইল ফোল্ডার¦Folder profil
+Configs folder¦Папка конфигов¦Pasta de configs¦Carpeta de configs¦配置文件夹¦कॉन्फ़िग फ़ोल्डर¦مجلد الإعدادات¦Dossier des configs¦কনফিগ ফোল্ডার¦Folder config
 Unload hub¦Выгрузить хаб¦Descarregar hub¦Descargar hub¦卸载脚本¦हब बंद करें¦إلغاء تحميل السكربت¦Décharger le hub¦হাব আনলোড করুন¦Tutup hub
 Click again to unload¦Нажмите ещё раз¦Clique de novo para descarregar¦Haz clic otra vez¦再次点击卸载¦बंद करने के लिए फिर क्लिक करें¦انقر مرة أخرى للإلغاء¦Cliquez encore pour décharger¦আনলোড করতে আবার ক্লিক করুন¦Klik lagi untuk menutup
 Look¦Вид¦Visual¦Aspecto¦外观¦लुक¦الشكل¦Apparence¦লুক¦Gaya visual
@@ -5801,14 +5880,17 @@ Hide everything¦Скрыть всё¦Ocultar tudo¦Ocultar todo¦隐藏全部¦
 Keybind list¦Список клавиш¦Lista de teclas¦Lista de teclas¦按键列表¦कीबाइंड सूची¦قائمة الاختصارات¦Liste des raccourcis¦কীবাইন্ড তালিকা¦Daftar tombol
 Show keybind list¦Показывать список клавиш¦Mostrar lista de teclas¦Mostrar lista de teclas¦显示按键列表¦कीबाइंड सूची दिखाएँ¦إظهار قائمة الاختصارات¦Afficher les raccourcis¦কীবাইন্ড তালিকা দেখান¦Tampilkan daftar tombol
 Reset panel position¦Сбросить положение панели¦Redefinir posição do painel¦Restablecer posición del panel¦重置面板位置¦पैनल की जगह रीसेट करें¦إعادة ضبط موضع اللوحة¦Réinitialiser la position¦প্যানেলের অবস্থান রিসেট¦Atur ulang posisi panel
-Profiles¦Профили¦Perfis¦Perfiles¦配置文件¦प्रोफ़ाइलें¦الملفات¦Profils¦প্রোফাইলসমূহ¦Profil
+Configs¦Конфиги¦Configs¦Configs¦配置¦कॉन्फ़िग¦الإعدادات¦Configs¦কনফিগ¦Config
 Name¦Название¦Nome¦Nombre¦名称¦नाम¦الاسم¦Nom¦নাম¦Nama
-Profile¦Профиль¦Perfil¦Perfil¦配置文件¦प्रोफ़ाइल¦الملف¦Profil¦প্রোফাইল¦Profil
-New profile name¦Имя нового профиля¦Nome do novo perfil¦Nombre del nuevo perfil¦新配置名称¦नई प्रोफ़ाइल का नाम¦اسم الملف الجديد¦Nom du nouveau profil¦নতুন প্রোফাইলের নাম¦Nama profil baru
-Create profile¦Создать профиль¦Criar perfil¦Crear perfil¦创建配置¦प्रोफ़ाइल बनाएँ¦إنشاء ملف¦Créer un profil¦প্রোফাইল তৈরি করুন¦Buat profil
-Load profile¦Загрузить профиль¦Carregar perfil¦Cargar perfil¦加载配置¦प्रोफ़ाइल लोड करें¦تحميل الملف¦Charger le profil¦প্রোফাইল লোড করুন¦Muat profil
-Overwrite profile¦Перезаписать профиль¦Sobrescrever perfil¦Sobrescribir perfil¦覆盖配置¦प्रोफ़ाइल बदलें¦استبدال الملف¦Remplacer le profil¦প্রোফাইল ওভাররাইট করুন¦Timpa profil
-Delete profile¦Удалить профиль¦Excluir perfil¦Eliminar perfil¦删除配置¦प्रोफ़ाइल हटाएँ¦حذف الملف¦Supprimer le profil¦প্রোফাইল মুছুন¦Hapus profil
+Config¦Конфиг¦Config¦Config¦配置¦कॉन्फ़िग¦الإعداد¦Config¦কনফিগ¦Config
+New config name¦Имя нового конфига¦Nome da nova config¦Nombre de la nueva config¦新配置名称¦नए कॉन्फ़िग का नाम¦اسم الإعداد الجديد¦Nom de la nouvelle config¦নতুন কনফিগের নাম¦Nama config baru
+Create config¦Создать конфиг¦Criar config¦Crear config¦创建配置¦कॉन्फ़िग बनाएँ¦إنشاء إعداد¦Créer une config¦কনফিগ তৈরি করুন¦Buat config
+Load config¦Загрузить конфиг¦Carregar config¦Cargar config¦加载配置¦कॉन्फ़िग लोड करें¦تحميل الإعداد¦Charger la config¦কনফিগ লোড করুন¦Muat config
+Overwrite config¦Перезаписать конфиг¦Sobrescrever config¦Sobrescribir config¦覆盖配置¦कॉन्फ़िग बदलें¦استبدال الإعداد¦Remplacer la config¦কনফিগ ওভাররাইট করুন¦Timpa config
+Delete config¦Удалить конфиг¦Excluir config¦Eliminar config¦删除配置¦कॉन्फ़िग हटाएँ¦حذف الإعداد¦Supprimer la config¦কনফিগ মুছুন¦Hapus config
+Auto load¦Автозагрузка¦Carregar ao iniciar¦Carga automática¦自动加载¦ऑटो लोड¦تحميل تلقائي¦Chargement auto¦অটো লোড¦Muat otomatis
+Auto load this config¦Загружать этот конфиг при запуске¦Carregar esta config ao iniciar¦Cargar esta config al iniciar¦启动时加载此配置¦इस कॉन्फ़िग को अपने आप लोड करें¦تحميل هذا الإعداد تلقائيا¦Charger cette config au démarrage¦এই কনফিগ অটো লোড করুন¦Muat config ini otomatis
+Stop auto load¦Отключить автозагрузку¦Parar de carregar ao iniciar¦Quitar carga automática¦停止自动加载¦ऑटो लोड बंद करें¦إيقاف التحميل التلقائي¦Arrêter le chargement auto¦অটো লোড বন্ধ করুন¦Hentikan muat otomatis
 Options¦Параметры¦Opções¦Opciones¦选项¦विकल्प¦الخيارات¦Options¦অপশন¦Opsi
 Autosave¦Автосохранение¦Salvamento automático¦Guardado automático¦自动保存¦ऑटो सेव¦حفظ تلقائي¦Sauvegarde auto¦অটো সেভ¦Simpan otomatis
 Refresh list¦Обновить список¦Atualizar lista¦Actualizar lista¦刷新列表¦सूची रिफ्रेश करें¦تحديث القائمة¦Actualiser la liste¦তালিকা রিফ্রেশ করুন¦Segarkan daftar
