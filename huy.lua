@@ -32,6 +32,18 @@ local function GetRequest()
 	return nil
 end
 
+local function GetPing()
+	local ms
+	pcall(function() ms = game:GetService("Stats").PerformanceStats.Ping:GetValue() end)
+	if type(ms) ~= "number" or ms <= 0 then
+		pcall(function() ms = game:GetService("Players").LocalPlayer:GetNetworkPing() * 1000 end)
+	end
+	if type(ms) ~= "number" or ms <= 0 then
+		pcall(function() ms = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+	end
+	return math.floor(tonumber(ms) or 0)
+end
+
 local CoreGui
 pcall(function() CoreGui = game:GetService("CoreGui") end)
 local LocalPlayer = Players.LocalPlayer
@@ -1885,10 +1897,7 @@ function Library:InitWatermark()
 		local fps = frames
 		frames = 0
 		last = now
-		local ping = "0"
-		pcall(function()
-			ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValueString():match("%d+") or "0"
-		end)
+		local ping = tostring(GetPing())
 		local dim = Theme.TextDark:ToHex()
 		Fps.Text = string.format('%d <font color="#%s">fps</font>', fps, dim)
 		Ping.Text = string.format('%s <font color="#%s">ms</font>', ping, dim)
@@ -4212,30 +4221,39 @@ local function BuildServersTab(WindowObj)
 	local Tab = WindowObj:Tab("Servers", "earth")
 	local State = { servers = {}, shown = {}, sort = "Lowest Players", min = 0, max = Players.MaxPlayers, search = "", target = math.max(1, math.floor(Players.MaxPlayers / 2)), busy = false }
 
+	local function GetPage(url)
+		local function Decode(body)
+			if type(body) ~= "string" then return nil end
+			local okJson, data = pcall(function() return HttpService:JSONDecode(body) end)
+			if okJson and type(data) == "table" and type(data.data) == "table" then return data end
+			return nil
+		end
+		for try = 1, 3 do
+			local okGet, body = pcall(function() return game:HttpGet(url) end)
+			local data = okGet and Decode(body)
+			if data then return data end
+			local req = GetRequest()
+			if req then
+				local okReq, res = pcall(req, { Url = url, Method = "GET" })
+				data = okReq and type(res) == "table" and Decode(res.Body)
+				if data then return data end
+			end
+			if try < 3 then task.wait(1.5 * try) end
+		end
+		return nil
+	end
+
 	local function Fetch()
 		local list, cursor = {}, ""
 		for _ = 1, 5 do
 			local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100" .. (cursor ~= "" and ("&cursor=" .. cursor) or "")
-			local ok, body = pcall(function()
-				return game:HttpGet(url)
-			end)
-			if not ok or type(body) ~= "string" then
-				local req = GetRequest()
-				if req then
-					local okReq, res = pcall(req, { Url = url, Method = "GET" })
-					if okReq and res and res.Body then
-						ok, body = true, res.Body
-					end
-				end
-			end
-			if not ok or type(body) ~= "string" then break end
-			local okJson, data = pcall(function()
-				return HttpService:JSONDecode(body)
-			end)
-			if not (okJson and type(data) == "table" and type(data.data) == "table") then break end
+			local data = GetPage(url)
+			if not data then break end
 			for _, s in ipairs(data.data) do
 				if type(s.id) == "string" and tonumber(s.playing) and tonumber(s.maxPlayers) then
-					table.insert(list, { id = s.id, playing = s.playing, max = s.maxPlayers, ping = tonumber(s.ping) or 0, current = s.id == game.JobId })
+					local ping = tonumber(s.ping)
+					local bad = not ping or ping <= 0 or ping > 2000
+					table.insert(list, { id = s.id, playing = s.playing, max = s.maxPlayers, ping = bad and 99999 or math.floor(ping), bad = bad, current = s.id == game.JobId })
 				end
 			end
 			cursor = data.nextPageCursor or ""
@@ -4246,7 +4264,7 @@ local function BuildServersTab(WindowObj)
 
 	local function Label(s)
 		local tag = s.current and "  (you)" or ""
-		return string.format("%d/%d players  %d ms  %s%s", s.playing, s.max, s.ping, s.id:sub(1, 8), tag)
+		return string.format("%d/%d players  %s ms  %s%s", s.playing, s.max, s.bad and "?" or tostring(s.ping), s.id:sub(1, 8), tag)
 	end
 
 	local function Filtered()
@@ -4258,11 +4276,28 @@ local function BuildServersTab(WindowObj)
 		end
 		local mid = Players.MaxPlayers / 2
 		local sorters = {
-			["Lowest Players"] = function(a, b) return a.playing < b.playing end,
-			["Highest Players"] = function(a, b) return a.playing > b.playing end,
-			["Middle Players"] = function(a, b) return math.abs(a.playing - mid) < math.abs(b.playing - mid) end,
-			["Lowest Ping"] = function(a, b) return a.ping < b.ping end,
-			["Highest Ping"] = function(a, b) return a.ping > b.ping end,
+			["Lowest Players"] = function(a, b)
+				if a.playing ~= b.playing then return a.playing < b.playing end
+				return a.ping < b.ping
+			end,
+			["Highest Players"] = function(a, b)
+				if a.playing ~= b.playing then return a.playing > b.playing end
+				return a.ping < b.ping
+			end,
+			["Middle Players"] = function(a, b)
+				local da, db = math.abs(a.playing - mid), math.abs(b.playing - mid)
+				if da ~= db then return da < db end
+				return a.ping < b.ping
+			end,
+			["Lowest Ping"] = function(a, b)
+				if a.ping ~= b.ping then return a.ping < b.ping end
+				return a.playing < b.playing
+			end,
+			["Highest Ping"] = function(a, b)
+				if a.bad ~= b.bad then return b.bad end
+				if a.ping ~= b.ping then return a.ping > b.ping end
+				return a.playing < b.playing
+			end,
 		}
 		table.sort(out, sorters[State.sort] or sorters["Lowest Players"])
 		return out
@@ -4281,7 +4316,7 @@ local function BuildServersTab(WindowObj)
 			Library:Notify("Servers", "That server is full", 3, "Warning")
 			return
 		end
-		Library:Notify("Servers", "Joining " .. s.playing .. "/" .. s.max .. " players, " .. s.ping .. " ms", 3, "Success")
+		Library:Notify("Servers", "Joining " .. s.playing .. "/" .. s.max .. " players, " .. (s.bad and "?" or tostring(s.ping)) .. " ms", 3, "Success")
 		pcall(function()
 			TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LocalPlayer)
 		end)
@@ -4313,7 +4348,7 @@ local function BuildServersTab(WindowObj)
 			State.busy = false
 			if #list == 0 then
 				CountRow:Set("Couldn't load")
-				if not silent then Library:Notify("Servers", "Couldn't load the server list. Your executor may block web requests", 4, "Warning") end
+				if not silent then Library:Notify("Servers", "Roblox didn't send the server list. Try again in a few seconds", 4, "Warning") end
 				return
 			end
 			State.servers = list
@@ -4379,10 +4414,16 @@ local function BuildServersTab(WindowObj)
 		WithList(function() Join(Best("ping", function(a, b) return a.ping < b.ping end)) end)
 	end)
 	Auto:Button("Join Smallest Server", nil, function()
-		WithList(function() Join(Best("small", function(a, b) return a.playing < b.playing end)) end)
+		WithList(function() Join(Best("small", function(a, b)
+			if a.playing ~= b.playing then return a.playing < b.playing end
+			return a.ping < b.ping
+		end)) end)
 	end)
 	Auto:Button("Join Fullest Server", "The fullest server that still has a free slot", function()
-		WithList(function() Join(Best("big", function(a, b) return a.playing > b.playing end)) end)
+		WithList(function() Join(Best("big", function(a, b)
+			if a.playing ~= b.playing then return a.playing > b.playing end
+			return a.ping < b.ping
+		end)) end)
 	end)
 	Auto:Slider("Target Players", "PhantomSrvTarget", 1, Players.MaxPlayers, State.target, 1, "Used by Join Target", function(v)
 		State.target = tonumber(v) or State.target
@@ -4518,11 +4559,7 @@ local function BuildServersTab(WindowObj)
 		local now = os.clock()
 		if now - last < 1 then return end
 		last = now
-		local ping = 0
-		pcall(function()
-			ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-		end)
-		PingRow:Set(ping .. " ms")
+		PingRow:Set(GetPing() .. " ms")
 		PlayersRow:Set(#Players:GetPlayers() .. "/" .. Players.MaxPlayers)
 	end)
 	task.delay(2, function()
