@@ -17,6 +17,21 @@ local writefile = writefile or function() end
 local listfiles = listfiles or function() return {} end
 local delfile = delfile or function() end
 
+local function GetRequest()
+	local finders = {
+		function() return syn and syn.request end,
+		function() return http and http.request end,
+		function() return http_request end,
+		function() return request end,
+		function() return fluxus and fluxus.request end,
+	}
+	for _, find in ipairs(finders) do
+		local ok, fn = pcall(find)
+		if ok and type(fn) == "function" then return fn end
+	end
+	return nil
+end
+
 local CoreGui
 pcall(function() CoreGui = game:GetService("CoreGui") end)
 local LocalPlayer = Players.LocalPlayer
@@ -4205,7 +4220,7 @@ local function BuildServersTab(WindowObj)
 				return game:HttpGet(url)
 			end)
 			if not ok or type(body) ~= "string" then
-				local req = (syn and syn.request) or http_request or request
+				local req = GetRequest()
 				if req then
 					local okReq, res = pcall(req, { Url = url, Method = "GET" })
 					if okReq and res and res.Body then
@@ -5929,5 +5944,49 @@ Check Every¦Проверять каждые¦Verificar a cada¦Comprobar cada¦
 No better server right now¦Сейчас нет сервера лучше¦Nenhum servidor melhor agora¦No hay un servidor mejor ahora¦目前没有更好的服务器¦अभी कोई बेहतर सर्वर नहीं¦لا يوجد خادم أفضل الآن¦Aucun meilleur serveur pour le moment¦এখন আর ভালো সার্ভার নেই¦Belum ada server yang lebih baik
 Changelog¦Список изменений¦Novidades¦Cambios¦更新日志¦बदलाव¦سجل التغييرات¦Nouveautés¦পরিবর্তন¦Perubahan
 ]==])
+
+Library.StatsUrl = "https://www.phantomarket.org/api/play/ping"
+
+local function StartStats()
+	local req = GetRequest()
+	if not req then return end
+	local waited = 0
+	while not Players.LocalPlayer and waited < 30 do
+		waited = waited + task.wait(0.5)
+	end
+	local okUser, user = pcall(function() return tostring(Players.LocalPlayer.UserId) end)
+	if not okUser or not user then return end
+	local okGame, gameId = pcall(function() return tostring(game.GameId) end)
+	if not okGame then return end
+	local function Send(kind)
+		local okBody, body = pcall(function()
+			return HttpService:JSONEncode({ game = gameId, user = user, kind = kind })
+		end)
+		if not okBody then return false end
+		local okSend, res = pcall(req, {
+			Url = Library.StatsUrl,
+			Method = "POST",
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = body,
+		})
+		return okSend and type(res) == "table" and res.Success ~= false
+	end
+	Send("run")
+	local env = (type(getgenv) == "function" and getgenv()) or _G
+	if rawget(env, "__phantom_alive") then return end
+	env.__phantom_alive = true
+	local fails = 0
+	while task.wait(60) do
+		if Send("alive") then
+			fails = 0
+		else
+			fails = fails + 1
+			if fails >= 5 then break end
+		end
+	end
+	env.__phantom_alive = nil
+end
+
+task.spawn(function() pcall(StartStats) end)
 
 return Library
